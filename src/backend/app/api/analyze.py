@@ -1,3 +1,4 @@
+import io
 import os
 import uuid
 import json
@@ -27,10 +28,8 @@ router = APIRouter(tags=["Analysis"])
 _predictor: Optional[MalwarePredictor] = None
 _explainer = None
 
-# Batch ZIP safety limits
-MAX_BATCH_ZIP_BYTES = 100 * 1024 * 1024        # 100 MB compressed upload
-MAX_BATCH_UNCOMPRESSED_BYTES = 250 * 1024 * 1024  # 250 MB extracted total
-MAX_BATCH_FILES = 200
+# Streaming chunk size for large (up to 20 GB) dataset ZIP uploads
+UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024  # 8 MB
 
 
 def _get_model_paths() -> tuple:
@@ -149,32 +148,37 @@ def _validate_file(file: UploadFile, settings: Settings) -> None:
         )
 
 
-def _safe_extract_zip(zip_path: str, extract_dir: str) -> None:
+def _safe_process_zip(zip_path: str, extract_dir: str, settings: Settings) -> tuple[list[str], list[dict]]:
     """
-    Safely extract a ZIP archive, blocking Zip Slip (path traversal) and Zip Bombs.
+    Safely inspect a ZIP archive (supports ZIP64 > 4 GB):
+      - Validates all member paths against Zip Slip (path traversal).
+      - Extracts only .exe/.dll PE files (enforcing file count and uncompressed byte caps).
+      - Streams .jsonl/.json EMBER dataset rows directly from the archive without
+        extracting multi-GB dataset files to disk.
     """
     base_dir = os.path.realpath(extract_dir)
-    total_uncompressed = 0
+    os.makedirs(base_dir, exist_ok=True)
+    max_uncompressed = settings.max_batch_uncompressed_bytes
+    max_files = settings.MAX_BATCH_FILES
+    max_jsonl = settings.MAX_BATCH_JSONL_RECORDS
 
-    with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+    files_to_scan: list[str] = []
+    json_lines_to_scan: list[dict] = []
+    total_extracted_bytes = 0
+
+    with zipfile.ZipFile(zip_path, 'r', allowZip64=True) as zip_ref:
         infos = zip_ref.infolist()
-        if len(infos) > MAX_BATCH_FILES:
+        if len(infos) > max_files:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"ZIP contains too many entries ({len(infos)}). Maximum: {MAX_BATCH_FILES}."
+                detail=f"ZIP contains too many entries ({len(infos)}). Maximum: {max_files}."
             )
 
         for info in infos:
             if info.is_dir():
                 continue
 
-            total_uncompressed += info.file_size
-            if total_uncompressed > MAX_BATCH_UNCOMPRESSED_BYTES:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Extracted ZIP content exceeds maximum allowed size ({MAX_BATCH_UNCOMPRESSED_BYTES} bytes)."
-                )
-
+            # Zip Slip guard applies to EVERY archive member
             target_path = os.path.realpath(os.path.join(base_dir, info.filename))
             if not target_path.startswith(base_dir + os.sep):
                 raise HTTPException(
@@ -182,9 +186,39 @@ def _safe_extract_zip(zip_path: str, extract_dir: str) -> None:
                     detail=f"Unsafe path detected inside ZIP archive: {info.filename}"
                 )
 
-            os.makedirs(os.path.dirname(target_path), exist_ok=True)
-            with zip_ref.open(info, 'r') as src, open(target_path, 'wb') as dst:
-                shutil.copyfileobj(src, dst)
+            lower_name = info.filename.lower()
+            if lower_name.endswith(('.exe', '.dll')):
+                total_extracted_bytes += info.file_size
+                if total_extracted_bytes > max_uncompressed:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Extracted PE files exceed maximum allowed size ({settings.MAX_BATCH_UNCOMPRESSED_SIZE_GB} GB)."
+                    )
+                os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                with zip_ref.open(info, 'r') as src, open(target_path, 'wb') as dst:
+                    shutil.copyfileobj(src, dst, length=UPLOAD_CHUNK_BYTES)
+                files_to_scan.append(target_path)
+
+            elif lower_name.endswith(('.jsonl', '.json')) and len(json_lines_to_scan) < max_jsonl:
+                try:
+                    with zip_ref.open(info, 'r') as raw_stream:
+                        text_stream = io.TextIOWrapper(raw_stream, encoding='utf-8', errors='replace')
+                        for line in text_stream:
+                            line = line.strip()
+                            if not line:
+                                continue
+                            try:
+                                obj = json.loads(line)
+                                if isinstance(obj, dict) and ('header' in obj or 'sha256' in obj):
+                                    json_lines_to_scan.append(obj)
+                                    if len(json_lines_to_scan) >= max_jsonl:
+                                        break
+                            except Exception:
+                                pass
+                except Exception as e:
+                    logger.warning(f"Failed streaming JSONL member {info.filename}: {e}")
+
+    return files_to_scan, json_lines_to_scan
 
 
 def _apply_heuristic_override(prediction_result: dict, risk_assessment: dict, explanation_result: Optional[dict]) -> dict:
@@ -430,10 +464,11 @@ async def analyze_batch(
     file.file.seek(0)
     if zip_size == 0:
         raise HTTPException(status_code=400, detail="Uploaded ZIP file is empty.")
-    if zip_size > MAX_BATCH_ZIP_BYTES:
+    max_zip_bytes = settings.max_batch_zip_bytes
+    if zip_size > max_zip_bytes:
         raise HTTPException(
             status_code=400,
-            detail=f"ZIP file too large ({zip_size} bytes). Maximum: {MAX_BATCH_ZIP_BYTES} bytes."
+            detail=f"ZIP file too large ({zip_size / (1024**3):.2f} GB). Maximum: {settings.MAX_BATCH_ZIP_SIZE_GB} GB."
         )
 
     temp_zip = f"{uuid.uuid4()}.zip"
@@ -443,37 +478,27 @@ async def analyze_batch(
     extract_dir = os.path.join(temp_dir_base, str(uuid.uuid4()))
 
     try:
+        # Stream uploaded ZIP to disk in 8 MB chunks to keep RAM flat on multi-GB datasets
+        written = 0
         with open(temp_zip_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_zip_bytes:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"ZIP file exceeds maximum allowed size ({settings.MAX_BATCH_ZIP_SIZE_GB} GB)."
+                    )
+                buffer.write(chunk)
 
         try:
-            _safe_extract_zip(temp_zip_path, extract_dir)
+            files_to_scan, json_lines_to_scan = await run_in_threadpool(
+                _safe_process_zip, temp_zip_path, extract_dir, settings
+            )
         except zipfile.BadZipFile:
             raise HTTPException(status_code=400, detail="Uploaded file is not a valid ZIP archive.")
-
-        files_to_scan = []
-        json_lines_to_scan = []
-        for root, _, filenames in os.walk(extract_dir):
-            for f in filenames:
-                ext = f.lower()
-                if ext.endswith(('.exe', '.dll')):
-                    files_to_scan.append(os.path.join(root, f))
-                elif ext.endswith(('.jsonl', '.json')):
-                    try:
-                        with open(os.path.join(root, f), 'r', encoding='utf-8') as jf:
-                            for line in jf:
-                                try:
-                                    obj = json.loads(line.strip())
-                                    if isinstance(obj, dict) and ('header' in obj or 'sha256' in obj):
-                                        json_lines_to_scan.append(obj)
-                                        if len(json_lines_to_scan) >= 100:
-                                            break
-                                except Exception:
-                                    pass
-                            if len(json_lines_to_scan) >= 100:
-                                break
-                    except Exception:
-                        pass
 
         if not files_to_scan and not json_lines_to_scan:
             raise HTTPException(status_code=400, detail="No .exe, .dll, or .jsonl dataset files found in the ZIP.")

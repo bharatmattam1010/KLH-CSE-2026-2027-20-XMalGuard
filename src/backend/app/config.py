@@ -30,6 +30,10 @@ class Settings(BaseSettings):
 
     # File Upload Configuration
     MAX_UPLOAD_SIZE_MB: int = 50
+    MAX_BATCH_ZIP_SIZE_GB: int = 20
+    MAX_BATCH_UNCOMPRESSED_SIZE_GB: int = 50
+    MAX_BATCH_FILES: int = 500
+    MAX_BATCH_JSONL_RECORDS: int = 100
     ALLOWED_EXTENSIONS: str = ".exe,.dll"
     UPLOAD_DIR: str = "temp_uploads"
 
@@ -69,8 +73,18 @@ class Settings(BaseSettings):
 
     @property
     def max_upload_size_bytes(self) -> int:
-        """Return the maximum allowed upload size in bytes."""
+        """Return the maximum allowed single upload size in bytes."""
         return self.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+
+    @property
+    def max_batch_zip_bytes(self) -> int:
+        """Return the maximum allowed batch ZIP upload size in bytes."""
+        return self.MAX_BATCH_ZIP_SIZE_GB * 1024 * 1024 * 1024
+
+    @property
+    def max_batch_uncompressed_bytes(self) -> int:
+        """Return the maximum allowed total uncompressed size for extracted batch PE files."""
+        return self.MAX_BATCH_UNCOMPRESSED_SIZE_GB * 1024 * 1024 * 1024
 
 
 @lru_cache()
