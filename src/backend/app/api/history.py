@@ -1,7 +1,6 @@
 import json
 import logging
-from typing import List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 
@@ -12,27 +11,35 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["History"])
 
+
 @router.get("/history")
 def get_history(
+    response: Response,
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db)
 ):
     """
     Retrieve paginated list of past analysis records.
+    Exposes total record count in the X-Total-Count response header.
     """
-    records = db.query(AnalysisRecord)\
-        .order_by(desc(AnalysisRecord.timestamp))\
-        .offset(skip)\
-        .limit(limit)\
+    total_count = db.query(AnalysisRecord).count()
+    response.headers["X-Total-Count"] = str(total_count)
+
+    records = (
+        db.query(AnalysisRecord)
+        .order_by(desc(AnalysisRecord.timestamp))
+        .offset(skip)
+        .limit(limit)
         .all()
-        
+    )
+
     result = []
     for record in records:
         pred_str = (record.prediction or "unknown").lower()
         is_mal = (pred_str == "malicious")
         conf = float(record.confidence or 0.0)
-        
+
         result.append({
             "id": record.id,
             "filename": record.filename,
@@ -51,12 +58,15 @@ def get_history(
             "confidence": conf,
             "risk_assessment": {
                 "score": float(record.risk_score or 0.0),
-                "level": record.risk_level or ("CRITICAL" if is_mal else "LOW")
+                "total_score": float(record.risk_score or 0.0),
+                "level": record.risk_level or ("CRITICAL" if is_mal else "LOW"),
+                "risk_level": record.risk_level or ("CRITICAL" if is_mal else "LOW"),
             },
             "risk_score": float(record.risk_score or 0.0),
             "risk_level": record.risk_level
         })
     return result
+
 
 @router.get("/analysis/{analysis_id}")
 def get_analysis(analysis_id: str, db: Session = Depends(get_db)):
@@ -66,30 +76,73 @@ def get_analysis(analysis_id: str, db: Session = Depends(get_db)):
     record = db.query(AnalysisRecord).filter(AnalysisRecord.id == analysis_id).first()
     if not record:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis record not found")
-        
+
     # Parse JSON fields back to dicts
     features = json.loads(record.features_json) if record.features_json else {}
     shap_data = json.loads(record.shap_json) if record.shap_json else None
     threat_intel = json.loads(record.threat_intel_json) if record.threat_intel_json else None
-    
+
+    ml_features = features.get("ml_features", features) if isinstance(features, dict) else {}
+    display_info = features.get("display_info", {}) if isinstance(features, dict) else {}
+    stored_risk = features.get("risk_assessment") if isinstance(features, dict) else None
+    hashes = display_info.get("hashes", {}) if isinstance(display_info, dict) else {}
+
     pred_str = (record.prediction or "unknown").lower()
     is_mal = (pred_str == "malicious")
     conf = float(record.confidence or 0.0)
-    mal_prob = conf if is_mal else (1.0 - conf)
-    ben_prob = (1.0 - conf) if is_mal else conf
-    
+    mal_prob = conf if is_mal else max(0.0, 1.0 - conf)
+    ben_prob = max(0.0, 1.0 - conf) if is_mal else conf
+
+    default_risk = {
+        "score": float(record.risk_score or 0.0),
+        "total_score": float(record.risk_score or 0.0),
+        "level": record.risk_level or ("CRITICAL" if is_mal else "LOW"),
+        "risk_level": record.risk_level or ("CRITICAL" if is_mal else "LOW"),
+        "breakdown": {},
+        "contributing_factors": [],
+        "recommendation": "Further analysis recommended based on recorded risk score.",
+    }
+    if isinstance(stored_risk, dict):
+        risk_assessment = {
+            **default_risk,
+            **stored_risk,
+            "score": float(stored_risk.get("total_score", stored_risk.get("score", record.risk_score or 0.0))),
+            "level": stored_risk.get("risk_level", stored_risk.get("level", record.risk_level or ("CRITICAL" if is_mal else "LOW"))),
+        }
+    else:
+        risk_assessment = default_risk
+
+    sha256_val = hashes.get("sha256") or record.sha256
+    sha1_val = hashes.get("sha1", "")
+    md5_val = hashes.get("md5", "")
+
     return {
         "analysis_id": record.id,
         "id": record.id,
         "filename": record.filename,
         "timestamp": record.timestamp.isoformat() if record.timestamp else None,
         "created_at": record.timestamp.isoformat() if record.timestamp else None,
-        "file_info": features.get("file_info", {
+        "file_info": {
             "filename": record.filename,
-            "hashes": {"sha256": record.sha256},
-            "sha256": record.sha256,
-            "file_size": record.file_size
-        }),
+            "file_size": record.file_size,
+            "size": record.file_size,
+            "sha256": sha256_val,
+            "sha1": sha1_val,
+            "md5": md5_val,
+            "machine_type": ml_features.get("machine_type", 0),
+            "subsystem": ml_features.get("subsystem", 0),
+            "number_of_sections": ml_features.get("number_of_sections", 0),
+            "hashes": {
+                "sha256": sha256_val,
+                "sha1": sha1_val,
+                "md5": md5_val,
+            },
+            "pe_info": {
+                "machine": ml_features.get("machine_type", 0),
+                "subsystem": ml_features.get("subsystem", 0),
+                "number_of_sections": ml_features.get("number_of_sections", 0),
+            },
+        },
         "prediction": {
             "prediction": "malicious" if is_mal else "benign",
             "is_malicious": is_mal,
@@ -101,18 +154,15 @@ def get_analysis(analysis_id: str, db: Session = Depends(get_db)):
                 "benign": ben_prob
             }
         },
-        "risk_assessment": {
-            "score": float(record.risk_score or 0.0),
-            "total_score": float(record.risk_score or 0.0),
-            "level": record.risk_level or ("CRITICAL" if is_mal else "LOW"),
-            "risk_level": record.risk_level or ("CRITICAL" if is_mal else "LOW"),
-            "breakdown": {},
-            "contributing_factors": []
+        "risk_assessment": risk_assessment,
+        "static_features": {
+            "ml_features": ml_features,
+            "display_info": display_info,
         },
-        "static_features": features.get("ml_features", features),
         "explanation": shap_data,
         "threat_intelligence": threat_intel
     }
+
 
 @router.delete("/analysis/{analysis_id}")
 def delete_analysis(analysis_id: str, db: Session = Depends(get_db)):
@@ -122,8 +172,8 @@ def delete_analysis(analysis_id: str, db: Session = Depends(get_db)):
     record = db.query(AnalysisRecord).filter(AnalysisRecord.id == analysis_id).first()
     if not record:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis record not found")
-        
+
     db.delete(record)
     db.commit()
-    
+
     return {"message": "Analysis deleted", "id": analysis_id}

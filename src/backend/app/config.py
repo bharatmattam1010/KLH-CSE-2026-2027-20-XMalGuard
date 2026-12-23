@@ -5,13 +5,15 @@ Loads environment variables and application settings using Pydantic.
 
 from functools import lru_cache
 import logging
+import secrets
 from typing import List, Optional
 
 try:
+    from pydantic import Field
     from pydantic_settings import BaseSettings, SettingsConfigDict
     _USE_PYDANTIC_V2 = True
 except ImportError:  # pragma: no cover
-    from pydantic import BaseSettings  # type: ignore
+    from pydantic import BaseSettings, Field  # type: ignore
     _USE_PYDANTIC_V2 = False
 
 logger = logging.getLogger(__name__)
@@ -20,8 +22,8 @@ logger = logging.getLogger(__name__)
 class Settings(BaseSettings):
     """Application settings and configuration parameters loaded from environment."""
 
-    # Security
-    SECRET_KEY: str = "change-this-to-a-random-secret-key"
+    # Security (override via SECRET_KEY in .env for persistent deployments)
+    SECRET_KEY: str = Field(default_factory=lambda: secrets.token_urlsafe(32))
 
     # Database
     DATABASE_URL: str = "sqlite:///./xmalguard.db"

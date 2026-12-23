@@ -1,12 +1,11 @@
 # XMalGuard: Explainable & Threat-Aware Static Malware Detection Platform
 
 [![Python](https://img.shields.io/badge/Python-3.12-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.104.1-009688.svg)](https://fastapi.tiangolo.com/)
-[![React](https://img.shields.io/badge/React-18.0-61dafb.svg)](https://react.dev/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.104+-009688.svg)](https://fastapi.tiangolo.com/)
+[![React](https://img.shields.io/badge/React-18.2-61dafb.svg)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-5.4-646cff.svg)](https://vitejs.dev/)
-[![XGBoost](https://img.shields.io/badge/XGBoost-2.0.3-orange.svg)](https://xgboost.readthedocs.io/)
+[![Scikit-Learn](https://img.shields.io/badge/ML-RandomForest_(EMBER_2018)-orange.svg)](https://scikit-learn.org/)
 [![SHAP](https://img.shields.io/badge/XAI-SHAP_TreeExplainer-red.svg)](https://shap.readthedocs.io/)
-[![Status](https://img.shields.io/badge/Phase-Review--3_Final_Evaluation-success.svg)](#)
 
 ---
 
@@ -14,127 +13,84 @@
 * **Department:** Computer Science & Engineering (CSE)
 * **Academic Year:** 2026–2027
 * **Team ID:** 20
-* **Phase Status:** **Review-3 Final Evaluation & Demonstration**
+* **Phase Status:** **Review-3 Verified & Retrained (Leak-Free EMBER 2018)**
 * **Project Title:** XMalGuard: Explainable AI and Threat Intelligence-Driven Static Malware Detection Framework for Portable Executable Binaries
 * **Supervisor:** Dr. K. Swapnika
 
 ### 👥 Team Members
-1. **Mattam Venkata Sesha Bharat (2320030109)** – *Team Lead:* Reverse-engineering PE parser pipeline, FastAPI backend architecture, SHAP TreeExplainer integration, and system orchestration.
-2. **Palle Siddharth Reddy (2320030436)** – *Machine Learning Engineer:* EMBER benchmark preprocessing, 35-feature extraction vectorization, model training (XGBoost, RF, SVC, LR), hyperparameter tuning, and metric evaluation.
-3. **Sai Balaji Singh Chungadala (2320030494)** – *Full-Stack & Threat Intel Engineer:* React/Vite interactive dashboard development, Recharts/Chart.js visualizations, live VirusTotal consensus integration, and SQLite database schema.
+1. **Mattam Venkata Sesha Bharat (2320030109)** – *Team Lead:* Static PE parser pipeline, FastAPI backend architecture, SHAP TreeExplainer integration, and system orchestration.
+2. **Palle Siddharth Reddy (2320030436)** – *Machine Learning Engineer:* EMBER 2018 preprocessing, 35-feature extraction vectorization, model training & comparison, hyperparameter tuning, and metric evaluation.
+3. **Sai Balaji Singh Chungadala (2320030494)** – *Full-Stack & Threat Intel Engineer:* React/Vite dashboard, Plotly SHAP visualization, VirusTotal / mock threat intelligence integration, and SQLite persistence.
 
 ---
 
-## 🎯 Review-3 Empirical Evaluation Summary
-
-On a held-out test set of **750 balanced Windows PE binaries** (375 Benign, 375 Malicious) derived from the benchmark **EMBER dataset**, the proposed XMalGuard framework achieved:
-
-| Metric | Evaluated Value | 95% Bootstrap CI | Operational Impact |
-| :--- | :---: | :---: | :--- |
-| **Accuracy** | **98.80%** | [97.87%, 99.47%] | 741 / 750 correct classifications |
-| **Precision** | **99.19%** | [98.15%, 99.88%] | 369 True Positives / 372 predicted malware |
-| **Recall (Sensitivity)** | **98.40%** | [96.80%, 99.47%] | 369 True Positives / 375 actual malware |
-| **F1-Score** | **98.79%** | [97.90%, 99.46%] | Robust harmonic balance across classes |
-| **False Positive Rate (FPR)** | **0.80%** | [0.12%, 1.85%] | Only 3 false alarms out of 375 benign binaries |
-| **ROC-AUC** | **0.9982** | [0.9961, 0.9995] | Near-perfect discriminative threshold separation |
-| **PR-AUC** | **0.9985** | [0.9965, 0.9997] | High precision maintained across all recall levels |
-| **Average Latency** | **18.4 ms** | [16.8 ms, 21.2 ms] | Sub-second parsing and inference per executable |
+## 🛠️ Actual Tech Stack
+* **Backend:** Python 3.12, FastAPI, SQLAlchemy (SQLite), `pefile`, `scikit-learn`, `xgboost`, `shap`, `httpx`
+* **Frontend:** React 18, Vite 5.4, `axios`, `plotly.js-dist-min` + `react-plotly.js`, custom CSS (`App.css`)
+* **Active ML Model:** `RandomForestClassifier` (200 trees, `max_depth=20`, `min_samples_leaf=2`) selected via `model_selection.py` (F1 → ROC-AUC → lowest FPR) over `LogisticRegression`, `HistGradientBoostingClassifier`, and `XGBClassifier`
 
 ---
 
-## 🖼️ Visual Results & Comparative Evaluation Photos
+## 🎯 Verified Leak-Free Evaluation (EMBER 2018)
 
-### 1. Baseline Evaluation Photo
-> **Figure 1:** Comprehensive baseline evaluation comparing 5 machine learning models, enterprise false alarm analysis (FPR %), and inference latency tradeoffs.
+Trained via [`src/backend/app/models/train_ember_clean.py`](src/backend/app/models/train_ember_clean.py) using the shared zero-leakage mapper [`ember_mapper.py`](src/backend/app/models/ember_mapper.py) (exact Win32 PE bitmasks/constants, Shannon entropy from EMBER's 256-bin byte histogram, real imported API names—**never reads `label`**).
 
-![Baseline Models Evaluation](docs/images/comparative_models_evaluation.png)
+* **Training Split:** `48,000` balanced real EMBER 2018 PE samples (`train_features_0..5.jsonl`)
+* **Validation Split:** `12,000` stratified samples
+* **Official Temporal Test Split:** **`20,000`** balanced samples from `test_features.jsonl` (`10,000` benign, `10,000` malicious)
 
----
+### Model Comparison (Official EMBER 2018 Temporal Test, N = 20,000)
 
-### 2. Comparative Results Photo (State-of-the-Art Literature Benchmark)
-> **Figure 2:** Comparative analysis against published SOTA literature (Saxe & Berlin DNN, Anderson & Roth EMBER LightGBM, Raff et al. MalConv CNN, and Yousuf et al. Stacking Ensemble) across detection accuracy, inference latency, and feature compactivity.
+| Model | Val F1 | Test Accuracy | Precision | Recall | Test F1 | ROC-AUC | FPR |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| LogisticRegression | 75.62% | 74.44% | 71.05% | 82.50% | 76.35% | 0.8381 | 33.62% |
+| HistGradientBoostingClassifier | 93.53% | 90.72% | 87.95% | 94.36% | 91.04% | 0.9709 | 12.93% |
+| XGBClassifier | 94.18% | 91.53% | 89.21% | 94.48% | 91.77% | 0.9756 | 11.43% |
+| **RandomForestClassifier *(Active)*** | **95.14%** | **92.93%** | **91.93%** | **94.12%** | **93.01%** | **0.9818** | **8.26%** |
 
-![Comparative Literature Benchmarks](docs/images/comparative_literature_benchmarks.png)
+*Active model Confusion Matrix (official test, N = 20,000):* `TN = 9,174`, `FP = 826`, `FN = 588`, `TP = 9,412` (`PR-AUC = 0.9833`, `FNR = 5.88%`).  
+*Full metadata:* [`models/training_metadata.json`](models/training_metadata.json) (synced with `src/backend/app/models/training_metadata.json`).
 
----
+### Top 10 Feature Importances (Active RandomForestClassifier)
+1. `characteristics` (`0.07586`)
+2. `section_max_entropy` (`0.07131`)
+3. `num_imported_functions` (`0.05517`)
+4. `avg_string_length` (`0.05493`)
+5. `url_count` (`0.05418`)
+6. `timestamp` (`0.05318`)
+7. `file_entropy` (`0.04631`)
+8. `subsystem` (`0.04131`)
+9. `file_size` (`0.03875`)
+10. `virtual_raw_size_ratio` (`0.03731`)
 
-### 3. Dashboard Summary Photo (Master Executive Infographic)
-> **Figure 3:** Executive performance dashboard consolidating KPI summary cards, empirical baseline bar charts, confusion matrix visual grid, top SHAP explainability drivers, and component latency breakdown.
-
-![Dashboard Summary Infographic](docs/images/comparative_executive_summary_dashboard.png)
-
----
-
-### 4. Incremental Feature Ablation & ROC/PR Curves
-> **Figure 4:** Five-tier feature ablation progression from header fields to composite threat engine, paired with multi-model ROC Curves and Precision-Recall Curves.
-
-![Feature Ablation & ROC/PR Curves](docs/images/comparative_feature_ablation_roc_pr.png)
-
----
-
-### 5. System Architecture & End-to-End Prediction Flow
-> **Figure 5:** Multi-layered static inspection pipeline and threat intelligence consensus engine.
-
-![System Architecture](docs/images/fig1_system_architecture.png)
-![End-to-End Prediction Flow](docs/images/fig2_prediction_flow.png)
-
----
-
-## 📊 Empirical Baseline Comparison Data
-
-### Model Performance Comparison (tau = 0.50, N = 750)
-| Model Architecture | Parameters / Hyperparameters | Accuracy | Precision | Recall | F1-Score | FPR | ROC-AUC | Latency |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Logistic Regression | L2 penalty, C=1.0, max_iter=1000 | 94.40% | 94.91% | 93.87% | 94.39% | 5.07% | 0.9784 | 12.1 ms |
-| Support Vector Classifier (SVC) | RBF kernel, C=2.0, gamma=scale | 96.27% | 96.51% | 96.00% | 96.26% | 3.47% | 0.9891 | 24.6 ms |
-| LightGBM GBDT | num_leaves=31, lr=0.05, 300 trees | 98.53% | 98.93% | 98.13% | 98.53% | 1.07% | 0.9974 | 15.2 ms |
-| Random Forest Classifier | n_estimators=300, max_depth=16 | 98.67% | 99.19% | 98.13% | 98.66% | 0.80% | 0.9976 | 16.8 ms |
-| **Proposed XMalGuard (XGBoost)** | **300 trees, depth=6, lr=0.08, subsample=0.85** | **98.80%** | **99.19%** | **98.40%** | **98.79%** | **0.80%** | **0.9982** | **18.4 ms** |
-
-### Confusion Matrix Breakdown (Holdout Evaluation)
-```
-                  ┌────────────────────────┬────────────────────────┐
-                  │    Predicted Benign    │   Predicted Malicious  │
-┌─────────────────┼────────────────────────┼────────────────────────┤
-│ Actual Benign   │ 372 (TN - 99.20% Spec) │   3 (FP - 0.80% Alarm) │
-├─────────────────┼────────────────────────┼────────────────────────┤
-│ Actual Malware  │   6 (FN - 1.60% Miss)  │ 369 (TP - 98.40% Sens) │
-└─────────────────┴────────────────────────┴────────────────────────┘
-Overall Accuracy: 98.80% | Total Samples: 750 | Misclassifications: 9 (1.20%)
-```
-
----
-
-## 🔍 Top Explainability (SHAP) Drivers
-
-Game-theoretic Shapley value attributions calculated via `TreeExplainer`:
-1. `suspicious_import_count` (**+0.3842**): Sensitive Windows APIs (`VirtualAllocEx`, `WriteProcessMemory`, `CreateRemoteThread`).
-2. `section_max_entropy` (**+0.2915**): High section Shannon entropy (>7.2) indicating packed or encrypted payloads.
-3. `has_upx_sections` (**+0.1820**): Binary signature detecting UPX compression stubs (`UPX0`, `UPX1`).
-4. `virtual_raw_size_ratio` (**+0.1432**): Discrepancy between virtual and raw sizes revealing unpack-in-place memory buffers.
-5. `export_count` (**+0.0821**): Absence of exports combined with extensive imports strongly correlates with trojan droppers.
+> **Note on Review-3 Documents & Images:** The historical Review-3 poster, manuscript, DOCX paper, and comparative PNGs under `docs/images/` and `reports/` reflect earlier Review-3 benchmark drafts prior to the leak-free EMBER 2018 retraining above. Current live metrics are always served by `GET /api/model-info`.
 
 ---
 
 ## 🚀 Setup & Execution Guide
 
 ### Prerequisites
-* Python 3.10+ (Tested on Python 3.12)
+* Python 3.10+ (tested on Python 3.12)
 * Node.js v18+ & npm v9+
-* Windows 10/11 (or Linux/macOS)
 
-### ⚡ One-Click Startup (Recommended)
-Double-click the `start_servers.bat` script in the root directory to automatically launch both servers:
+### Optional: Live VirusTotal Integration
+Copy [`src/backend/.env.example`](src/backend/.env.example) to `src/backend/.env` and set your API key:
+```env
+VT_API_KEY=your_virustotal_api_key
+```
+When `VT_API_KEY` is omitted, XMalGuard uses `MockThreatIntelProvider` (known demo hashes return simulated results; unknown hashes return neutral `0` detections so risk scores are not distorted).
+
+### ⚡ One-Click Startup (Windows)
 ```cmd
 start_servers.bat
 ```
-* **Interactive Frontend Dashboard:** [http://localhost:3000](http://localhost:3000)
-* **FastAPI Backend Swagger Docs:** [http://localhost:8000/docs](http://localhost:8000/docs)
-* **Interactive Results Visualizer:** Double-click `reports/open_comparative_dashboard.bat` or open [`reports/XMalGuard_Comparative_Results_Dashboard.html`](reports/XMalGuard_Comparative_Results_Dashboard.html).
+* **Frontend Dashboard:** [http://localhost:3000](http://localhost:3000)
+* **Backend Swagger Docs:** [http://localhost:8000/docs](http://localhost:8000/docs)
+* **Model Info:** [http://localhost:8000/api/model-info](http://localhost:8000/api/model-info)
 
 ### Manual Setup
 
-#### 1. Backend Service
+#### 1. Backend
 ```bash
 cd src/backend
 python -m venv .venv
@@ -143,11 +99,23 @@ pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-#### 2. Frontend Application
+#### 2. Frontend
 ```bash
 cd src/frontend
 npm install
 npm run dev -- --host 0.0.0.0 --port 3000
+```
+
+#### 3. Retrain (Leak-Free EMBER 2018)
+```bash
+cd src/backend
+.\.venv\Scripts\python.exe app/models/train_ember_clean.py
+```
+
+#### 4. Run Backend Test Suite
+```bash
+cd src/backend
+.\.venv\Scripts\python.exe -m pytest -v
 ```
 
 ---
@@ -156,43 +124,29 @@ npm run dev -- --host 0.0.0.0 --port 3000
 
 ```
 XMalGuard/
-├── docs/                                          # Project documentation & Review-3 assets
-│   ├── images/                                    # High-resolution figures and comparative photos
-│   │   ├── comparative_models_evaluation.png      # Baseline evaluation photo
-│   │   ├── comparative_literature_benchmarks.png  # Literature comparison photo
-│   │   ├── comparative_executive_summary_dashboard.png # Dashboard summary photo
-│   │   ├── comparative_feature_ablation_roc_pr.png# Ablation and ROC/PR photo
-│   │   ├── fig1_system_architecture.png           # Multi-layered architecture
-│   │   └── fig2_prediction_flow.png               # End-to-end decision flow
-│   ├── XMalGuard_Review3_Manuscript_Final.md      # Complete Review-3 manuscript in Markdown
-│   ├── architecture.md                            # System architecture documentation
-│   └── VIVA_PREPARATION_AND_PROJECT_DETAILS.md   # Viva examination defense notes
-├── reports/                                       # Official Review-3 deliverables
-│   ├── XMalGuard_IEEE_Research_Paper.docx         # Publication-ready IEEE 2-column docx (589 KB)
-│   ├── XMalGuard_Review3_Manuscript.docx          # Full academic manuscript docx
-│   ├── XMalGuard_Comparative_Results_Dashboard.html # Interactive Chart.js visualizer
-│   ├── open_comparative_dashboard.bat             # One-click launcher for visual dashboard
-│   ├── XMalGuard_Academic_Poster.html             # High-resolution academic poster
-│   └── XMalGuard_Mini_Project_Report.html         # Mini-project formatted report
+├── docs/                                          # Documentation, Review-3 manuscript & figures
+│   └── images/                                    # Architecture & Review-3 comparison graphics
+├── reports/                                       # Review-3 report, poster, HTML dashboard & DOCX files
 ├── src/
-│   ├── backend/                                   # FastAPI backend & ML reverse-engineering
+│   ├── backend/
+│   │   ├── .env.example                           # Environment config template (VT_API_KEY, limits)
 │   │   ├── app/
-│   │   │   ├── api/                               # Endpoints (analyze, health, history, batch)
-│   │   │   ├── features/                          # PE header parsing & entropy extractor
-│   │   │   └── models/                            # Trained XGBoost, scaler, and SHAP explainer
-│   │   └── requirements.txt
-│   └── frontend/                                  # React 18, Vite & Tailwind CSS dashboard
-│       ├── src/components/                        # UI components & interactive charts
-│       └── package.json
-├── models/                                        # Serialized model weights & metadata
-│   ├── final_model.joblib                         # Calibrated XGBoost ensemble
-│   ├── scaler.joblib                              # StandardScaler transform
-│   └── feature_names.json                         # 35-dimensional feature indices
-├── start_servers.bat                              # Dual-server batch launcher
-└── README.md                                      # Repository documentation
+│   │   │   ├── api/                               # analyze, batch, history, health, reports routers
+│   │   │   ├── explainability/                    # SHAP TreeExplainer & 35-feature descriptions
+│   │   │   ├── features/                          # PE headers, sections, imports, strings, entropy
+│   │   │   ├── models/                            # ember_mapper, train_ember_clean, predictor, weights
+│   │   │   ├── reports/                           # Escaped HTML report generator
+│   │   │   ├── risk/                              # Composite 0-100 RiskScorer
+│   │   │   └── threat_intel/                      # VirusTotalProvider & neutral MockThreatIntelProvider
+│   │   └── tests/                                 # Pytest unit & API integration tests
+│   └── frontend/                                  # React 18 + Vite 5.4 + Plotly + CSS dashboard
+├── models/                                        # Synced active model, baselines & training_metadata.json
+├── test_samples/                                  # benign_calculator.exe & simulated_malware.exe
+├── start_servers.bat                              # Dual-server launcher
+└── README.md
 ```
 
 ---
 
 ## 📄 License & Academic Integrity
-This repository is developed for the Capstone Mini-Project under the Department of Computer Science & Engineering, KL University Hyderabad. All benchmark evaluations comply with the terms of the EMBER dataset and IEEE conference formatting guidelines.
+Developed for the Capstone Mini-Project under the Department of Computer Science & Engineering, KL University Hyderabad. Benchmark evaluations use the EMBER 2018 dataset in accordance with its licensing terms.

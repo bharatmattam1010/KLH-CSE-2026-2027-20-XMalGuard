@@ -30,6 +30,13 @@ export const api = {
     return response.data;
   },
 
+  getHistoryWithCount: async (skip = 0, limit = 20) => {
+    const response = await axios.get(`${API_BASE}/history?skip=${skip}&limit=${limit}`);
+    const totalHeader = response.headers?.['x-total-count'];
+    const total = totalHeader !== undefined ? Number(totalHeader) : response.data.length;
+    return { items: response.data, total };
+  },
+
   getAnalysis: async (id) => {
     const response = await axios.get(`${API_BASE}/analysis/${id}`);
     return response.data;

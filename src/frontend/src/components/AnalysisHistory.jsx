@@ -3,16 +3,20 @@ import { api } from '../services/api';
 
 function AnalysisHistory({ onViewAnalysis }) {
   const [history, setHistory] = useState([]);
+  const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingDetailId, setLoadingDetailId] = useState(null);
   const [error, setError] = useState('');
   const [page, setPage] = useState(0);
   const limit = 10;
 
   const fetchHistory = async () => {
     setLoading(true);
+    setError('');
     try {
-      const data = await api.getHistory(page * limit, limit);
-      setHistory(data);
+      const { items, total } = await api.getHistoryWithCount(page * limit, limit);
+      setHistory(items);
+      setTotalCount(total);
     } catch (err) {
       console.error(err);
       setError('Failed to load history');
@@ -25,16 +29,34 @@ function AnalysisHistory({ onViewAnalysis }) {
     fetchHistory();
   }, [page]);
 
+  const handleRowClick = async (record) => {
+    setError('');
+    setLoadingDetailId(record.id);
+    try {
+      const fullRecord = await api.getAnalysis(record.id);
+      onViewAnalysis(fullRecord);
+    } catch (err) {
+      console.error(err);
+      setError('Failed to load full analysis details for this record.');
+    } finally {
+      setLoadingDetailId(null);
+    }
+  };
+
   const handleDelete = async (id, e) => {
     e.stopPropagation();
     if (!window.confirm('Are you sure you want to delete this analysis record?')) return;
-    
+
     try {
       await api.deleteAnalysis(id);
-      fetchHistory();
+      if (history.length === 1 && page > 0) {
+        setPage(p => p - 1);
+      } else {
+        fetchHistory();
+      }
     } catch (err) {
       console.error(err);
-      alert('Failed to delete record');
+      setError('Failed to delete record.');
     }
   };
 
@@ -67,44 +89,45 @@ function AnalysisHistory({ onViewAnalysis }) {
   };
 
   if (loading && history.length === 0) return <div>Loading history...</div>;
-  if (error) return <div className="alert-error">{error}</div>;
 
   const maliciousCount = history.filter(checkIsMalicious).length;
   const benignCount = history.length - maliciousCount;
+  const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
   return (
     <div className="card">
       <h2 className="mb-4">Analysis History</h2>
-      
+      {error && <div className="alert-error">{error}</div>}
+
       {history.length === 0 ? (
         <p className="text-light">No analysis history found. Upload a PE file to get started.</p>
       ) : (
         <>
           <div style={{ display: 'flex', gap: '15px', marginBottom: '20px', flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: '120px', padding: '15px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '8px', textAlign: 'center' }}>
-              <div style={{ fontSize: '24px', fontWeight: 'bold', color: 'var(--primary)' }}>{history.length}</div>
+              <div style={{ fontSize: '24px', fontWeight: 'bold', color: 'var(--primary)' }}>{totalCount}</div>
               <div style={{ fontSize: '12px', color: 'var(--text-light)', textTransform: 'uppercase' }}>Total Scans</div>
             </div>
             <div style={{ flex: 1, minWidth: '120px', padding: '15px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '8px', textAlign: 'center' }}>
               <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#dc3545' }}>
                 {maliciousCount}
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text-light)', textTransform: 'uppercase' }}>Malicious Detected</div>
+              <div style={{ fontSize: '12px', color: 'var(--text-light)', textTransform: 'uppercase' }}>Malicious (This Page)</div>
             </div>
             <div style={{ flex: 1, minWidth: '120px', padding: '15px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '8px', textAlign: 'center' }}>
               <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#28a745' }}>
                 {benignCount}
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text-light)', textTransform: 'uppercase' }}>Benign Files</div>
+              <div style={{ fontSize: '12px', color: 'var(--text-light)', textTransform: 'uppercase' }}>Benign (This Page)</div>
             </div>
             <div style={{ flex: 1, minWidth: '120px', padding: '15px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '8px', textAlign: 'center' }}>
               <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#fd7e14' }}>
                 {history.filter(r => (r.risk_assessment?.level === 'HIGH' || r.risk_assessment?.level === 'CRITICAL' || r.risk_level === 'HIGH' || r.risk_level === 'CRITICAL')).length}
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text-light)', textTransform: 'uppercase' }}>High/Critical Risk</div>
+              <div style={{ fontSize: '12px', color: 'var(--text-light)', textTransform: 'uppercase' }}>High/Critical (This Page)</div>
             </div>
           </div>
-          
+
           <div style={{overflowX: 'auto'}}>
           <table>
             <thead>
@@ -127,10 +150,10 @@ function AnalysisHistory({ onViewAnalysis }) {
                 const riskScore = record.risk_assessment?.score ?? record.risk_score ?? (isMal ? 75 : 10);
 
                 return (
-                  <tr 
-                    key={record.id} 
-                    onClick={() => onViewAnalysis(record)}
-                    style={{cursor: 'pointer'}}
+                  <tr
+                    key={record.id}
+                    onClick={() => handleRowClick(record)}
+                    style={{cursor: 'pointer', opacity: loadingDetailId === record.id ? 0.6 : 1}}
                   >
                     <td style={{fontWeight: '500'}}>{filename}</td>
                     <td style={{fontFamily: 'monospace'}}>{truncate(sha)}</td>
@@ -146,7 +169,7 @@ function AnalysisHistory({ onViewAnalysis }) {
                       </span>
                     </td>
                     <td>
-                      <button 
+                      <button
                         className="btn-danger"
                         style={{padding: '4px 8px', fontSize: '0.8rem'}}
                         onClick={(e) => handleDelete(record.id, e)}
@@ -159,7 +182,29 @@ function AnalysisHistory({ onViewAnalysis }) {
               })}
             </tbody>
           </table>
-        </div>
+          </div>
+
+          <div className="flex justify-between items-center mt-4">
+            <span className="text-light" style={{fontSize: '0.9rem'}}>
+              Page {page + 1} of {totalPages} ({totalCount} total records)
+            </span>
+            <div className="flex gap-2">
+              <button
+                className="btn-secondary"
+                disabled={page === 0 || loading}
+                onClick={() => setPage(p => Math.max(0, p - 1))}
+              >
+                ← Previous
+              </button>
+              <button
+                className="btn-secondary"
+                disabled={(page + 1) * limit >= totalCount || loading}
+                onClick={() => setPage(p => p + 1)}
+              >
+                Next →
+              </button>
+            </div>
+          </div>
         </>
       )}
     </div>

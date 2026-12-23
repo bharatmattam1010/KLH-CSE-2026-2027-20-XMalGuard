@@ -1,3 +1,7 @@
+"""DEPRECATED: Contains known target leakage (hardcodes suspicious_import_count
+and suspicious_string_count from ground-truth `label`). Do NOT use for production.
+Use `train_ember_clean.py` instead.
+"""
 import os
 import sys
 import json

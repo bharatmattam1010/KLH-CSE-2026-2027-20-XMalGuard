@@ -1,4 +1,6 @@
+import json
 import logging
+import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
@@ -12,6 +14,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Reports"])
 report_generator = ReportGenerator()
 
+
 @router.get("/report/{analysis_id}", response_class=HTMLResponse)
 def get_report(
     analysis_id: str,
@@ -19,57 +22,88 @@ def get_report(
     db: Session = Depends(get_db)
 ):
     """
-    Generate and download a comprehensive report for a specific analysis.
-    
-    Args:
-        analysis_id: The unique identifier of the analysis.
-        format: The desired report format. Currently only 'html' is supported.
-        db: Database session dependency.
-        
-    Returns:
-        HTMLResponse containing the generated report with Content-Disposition header.
+    Generate and download a comprehensive HTML report for a specific analysis.
     """
     logger.info(f"Report requested for analysis ID: {analysis_id} in {format} format")
-    
+
     if format.lower() != "html":
         raise HTTPException(status_code=400, detail="Only 'html' format is currently supported.")
-        
-    record = db.query(AnalysisRecord).filter(AnalysisRecord.analysis_id == analysis_id).first()
-    
+
+    record = db.query(AnalysisRecord).filter(AnalysisRecord.id == analysis_id).first()
+
     if not record:
         logger.warning(f"Analysis record {analysis_id} not found for report generation.")
         raise HTTPException(status_code=404, detail="Analysis record not found")
-        
+
     try:
-        # Reconstruct analysis_data dictionary from DB record
-        analysis_data = {
-            "analysis_id": record.analysis_id,
-            "filename": record.filename,
-            "timestamp": record.created_at.isoformat() if record.created_at else "Unknown",
-            "file_info": record.file_info or {},
-            "prediction": {
-                "prediction": record.prediction,
-                "confidence": record.confidence,
-                "malicious_probability": record.malicious_probability,
-                "benign_probability": record.benign_probability
-            },
-            "risk_assessment": record.risk_assessment or {},
-            "static_features": record.static_features or {},
-            "explanation": record.explanation or {},
-            "threat_intelligence": record.threat_intelligence
+        features = json.loads(record.features_json) if record.features_json else {}
+        shap_data = json.loads(record.shap_json) if record.shap_json else {}
+        threat_intel = json.loads(record.threat_intel_json) if record.threat_intel_json else None
+
+        ml_features = features.get("ml_features", features) if isinstance(features, dict) else {}
+        display_info = features.get("display_info", {}) if isinstance(features, dict) else {}
+        stored_risk = features.get("risk_assessment") if isinstance(features, dict) else None
+        hashes = display_info.get("hashes", {}) if isinstance(display_info, dict) else {}
+
+        pred_str = (record.prediction or "unknown").lower()
+        is_mal = pred_str == "malicious"
+        conf = float(record.confidence or 0.0)
+        mal_prob = conf if is_mal else max(0.0, 1.0 - conf)
+        ben_prob = max(0.0, 1.0 - conf) if is_mal else conf
+
+        risk_assessment = stored_risk if isinstance(stored_risk, dict) else {
+            "total_score": float(record.risk_score or 0.0),
+            "risk_level": record.risk_level or ("CRITICAL" if is_mal else "LOW"),
+            "breakdown": {},
+            "contributing_factors": [],
+            "recommendation": (
+                "File shows strong indicators of malicious behavior. Immediate investigation and containment recommended."
+                if (record.risk_level or "").upper() == "CRITICAL"
+                else "Further analysis recommended based on risk score."
+            ),
         }
-        
-        # Generate the HTML report
+
+        analysis_data = {
+            "analysis_id": record.id,
+            "filename": record.filename,
+            "timestamp": record.timestamp.isoformat() if record.timestamp else "Unknown",
+            "file_info": {
+                "filename": record.filename,
+                "file_size": record.file_size,
+                "sha256": hashes.get("sha256") or record.sha256,
+                "sha1": hashes.get("sha1", "N/A"),
+                "md5": hashes.get("md5", "N/A"),
+                "machine_type": ml_features.get("machine_type", "N/A"),
+                "subsystem": ml_features.get("subsystem", "N/A"),
+                "number_of_sections": ml_features.get("number_of_sections", "N/A"),
+                "hashes": {
+                    "sha256": hashes.get("sha256") or record.sha256,
+                    "sha1": hashes.get("sha1", "N/A"),
+                    "md5": hashes.get("md5", "N/A"),
+                },
+            },
+            "prediction": {
+                "prediction": pred_str,
+                "confidence": conf,
+                "malicious_probability": mal_prob,
+                "benign_probability": ben_prob,
+            },
+            "risk_assessment": risk_assessment,
+            "static_features": features,
+            "explanation": shap_data,
+            "threat_intelligence": threat_intel,
+        }
+
         html_content = report_generator.generate_report(analysis_data)
-        
-        # Format the filename
-        short_id = analysis_id[:8] if analysis_id else "unknown"
-        filename = f"xmalguard_report_{short_id}.html"
-        
+
+        safe_short_id = re.sub(r"[^a-zA-Z0-9_-]", "", analysis_id[:8] if analysis_id else "unknown") or "unknown"
+        filename = f"xmalguard_report_{safe_short_id}.html"
+
         return HTMLResponse(
             content=html_content,
             headers={
-                "Content-Disposition": f'attachment; filename="{filename}"'
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "X-Content-Type-Options": "nosniff",
             }
         )
     except Exception as e:

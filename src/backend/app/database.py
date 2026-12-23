@@ -7,6 +7,7 @@ database initialization, and FastAPI dependency generator.
 import logging
 from typing import Generator
 
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
@@ -45,6 +46,9 @@ def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
         yield db
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as exc:
         logger.error("Database session error: %s", exc, exc_info=True)
         db.rollback()

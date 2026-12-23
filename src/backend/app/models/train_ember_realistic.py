@@ -1,3 +1,7 @@
+"""DEPRECATED: Generates synthetic Gaussian/Poisson placeholder data rather than
+real EMBER samples. Do NOT use for production.
+Use `train_ember_clean.py` instead.
+"""
 import os
 import sys
 import json

@@ -4,11 +4,13 @@ import json
 import logging
 import shutil
 import re
+import zipfile
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from ..config import get_settings, Settings
 from ..database import get_db
@@ -25,14 +27,19 @@ router = APIRouter(tags=["Analysis"])
 _predictor: Optional[MalwarePredictor] = None
 _explainer = None
 
+# Batch ZIP safety limits
+MAX_BATCH_ZIP_BYTES = 100 * 1024 * 1024        # 100 MB compressed upload
+MAX_BATCH_UNCOMPRESSED_BYTES = 250 * 1024 * 1024  # 250 MB extracted total
+MAX_BATCH_FILES = 200
+
 
 def _get_model_paths() -> tuple:
-    """Get model file paths, searching known candidate directories."""
+    """Get model file paths, searching configured and known candidate directories."""
     curr_dir = os.path.dirname(os.path.abspath(__file__))
     candidates = [
         os.path.join(os.path.dirname(curr_dir), "models"),
         os.path.abspath(os.path.join(curr_dir, "../../../models")),
-        os.path.abspath(os.path.join(curr_dir, "../../models")),
+        os.path.abspath(os.path.join(curr_dir, "../../../../models")),
     ]
     for d in candidates:
         if os.path.exists(os.path.join(d, "final_model.joblib")):
@@ -46,6 +53,17 @@ def _get_model_paths() -> tuple:
         os.path.join(candidates[0], "scaler.joblib"),
         os.path.join(candidates[0], "feature_names.json"),
     )
+
+
+def _get_risk_scorer(settings: Settings) -> RiskScorer:
+    """Instantiate RiskScorer using thresholds from application Settings."""
+    return RiskScorer(config={
+        "thresholds": {
+            "low_max": settings.RISK_LOW_MAX,
+            "medium_max": settings.RISK_MEDIUM_MAX,
+            "high_max": settings.RISK_HIGH_MAX,
+        }
+    })
 
 
 def get_predictor() -> MalwarePredictor:
@@ -68,13 +86,21 @@ def get_predictor() -> MalwarePredictor:
 
 
 def get_explainer():
-    """Lazy load ShapExplainer with proper paths."""
+    """Lazy load ShapExplainer reusing the already-loaded MalwarePredictor artifacts."""
     global _explainer
     if _explainer is None:
         try:
             from ..explainability.shap_explainer import ShapExplainer
+            predictor = get_predictor()
             model_path, scaler_path, feature_names_path = _get_model_paths()
-            _explainer = ShapExplainer(model_path, scaler_path, feature_names_path)
+            _explainer = ShapExplainer(
+                model_path,
+                scaler_path,
+                feature_names_path,
+                model=predictor.model,
+                scaler=predictor.scaler,
+                feature_names=predictor.feature_names,
+            )
         except Exception as e:
             logger.warning(f"Failed to load ShapExplainer: {e}")
             _explainer = None
@@ -109,12 +135,86 @@ def _validate_file(file: UploadFile, settings: Settings) -> None:
     size = file.file.tell()
     file.file.seek(0)
 
+    if size == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file is empty."
+        )
+
     max_size = settings.max_upload_size_bytes
     if size > max_size:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"File too large ({size} bytes). Maximum: {max_size} bytes."
         )
+
+
+def _safe_extract_zip(zip_path: str, extract_dir: str) -> None:
+    """
+    Safely extract a ZIP archive, blocking Zip Slip (path traversal) and Zip Bombs.
+    """
+    base_dir = os.path.realpath(extract_dir)
+    total_uncompressed = 0
+
+    with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+        infos = zip_ref.infolist()
+        if len(infos) > MAX_BATCH_FILES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"ZIP contains too many entries ({len(infos)}). Maximum: {MAX_BATCH_FILES}."
+            )
+
+        for info in infos:
+            if info.is_dir():
+                continue
+
+            total_uncompressed += info.file_size
+            if total_uncompressed > MAX_BATCH_UNCOMPRESSED_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Extracted ZIP content exceeds maximum allowed size ({MAX_BATCH_UNCOMPRESSED_BYTES} bytes)."
+                )
+
+            target_path = os.path.realpath(os.path.join(base_dir, info.filename))
+            if not target_path.startswith(base_dir + os.sep):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Unsafe path detected inside ZIP archive: {info.filename}"
+                )
+
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            with zip_ref.open(info, 'r') as src, open(target_path, 'wb') as dst:
+                shutil.copyfileobj(src, dst)
+
+
+def _apply_heuristic_override(prediction_result: dict, risk_assessment: dict, explanation_result: Optional[dict]) -> dict:
+    """
+    Escalate verdict to MALICIOUS when composite risk is HIGH/CRITICAL and keep SHAP summary consistent.
+    """
+    if risk_assessment.get("risk_level") in ("HIGH", "CRITICAL") and not prediction_result.get("is_malicious"):
+        raw_ml_prob = prediction_result.get("malicious_probability", 0.0)
+        logger.info(f"Heuristic override triggered: Risk level is {risk_assessment.get('risk_level')} (ML prob={raw_ml_prob:.2f})")
+        override_prob = min(0.99, max(raw_ml_prob, risk_assessment.get("total_score", 0.0) / 100.0))
+        prediction_result["is_malicious"] = True
+        prediction_result["prediction"] = "malicious"
+        prediction_result["malicious_probability"] = override_prob
+        prediction_result["benign_probability"] = 1.0 - override_prob
+        prediction_result["confidence"] = override_prob
+        prediction_result["heuristic_override"] = True
+        prediction_result["raw_ml_malicious_probability"] = raw_ml_prob
+        if "probabilities" not in prediction_result:
+            prediction_result["probabilities"] = {}
+        prediction_result["probabilities"]["malicious"] = override_prob
+        prediction_result["probabilities"]["benign"] = 1.0 - override_prob
+
+        if explanation_result and isinstance(explanation_result.get("formatted"), dict):
+            explanation_result["formatted"]["summary"] = (
+                f"The ML model alone estimated {raw_ml_prob * 100:.1f}% malicious probability, "
+                f"but the composite heuristic risk engine escalated this file to MALICIOUS "
+                f"({risk_assessment.get('risk_level')} risk, score {risk_assessment.get('total_score', 0.0):.1f}/100). "
+                f"Feature attributions below reflect the underlying ML model:"
+            )
+    return prediction_result
 
 
 @router.post("/analyze")
@@ -161,17 +261,32 @@ async def analyze_file(
         ml_features = features.get("ml_features", {})
         display_info = features.get("display_info", {})
         hashes = display_info.get("hashes", {})
+        file_size = features.get("file_size", 0)
+        machine_type = ml_features.get("machine_type", 0)
+        subsystem = ml_features.get("subsystem", 0)
+        number_of_sections = ml_features.get("number_of_sections", 0)
 
-        # Build file_info for response
+        # Build file_info with both flat and nested keys for full API compatibility
         file_info = {
             "filename": sanitized_filename,
-            "file_size": features.get("file_size", 0),
+            "file_size": file_size,
+            "size": file_size,
             "sha256": hashes.get("sha256", ""),
             "sha1": hashes.get("sha1", ""),
             "md5": hashes.get("md5", ""),
-            "machine_type": ml_features.get("machine_type", 0),
-            "subsystem": ml_features.get("subsystem", 0),
-            "number_of_sections": ml_features.get("number_of_sections", 0),
+            "machine_type": machine_type,
+            "subsystem": subsystem,
+            "number_of_sections": number_of_sections,
+            "hashes": {
+                "sha256": hashes.get("sha256", ""),
+                "sha1": hashes.get("sha1", ""),
+                "md5": hashes.get("md5", ""),
+            },
+            "pe_info": {
+                "machine": machine_type,
+                "subsystem": subsystem,
+                "number_of_sections": number_of_sections,
+            },
         }
 
         # ── Step 2: ML Prediction ──
@@ -190,7 +305,6 @@ async def analyze_file(
             explainer = get_explainer()
             if explainer is not None:
                 shap_raw = explainer.explain(ml_features)
-                # Format the explanation
                 from ..explainability.explanation_formatter import ExplanationFormatter
                 formatter = ExplanationFormatter()
                 formatted = formatter.format_explanation(
@@ -208,43 +322,25 @@ async def analyze_file(
         except Exception as e:
             logger.warning(f"SHAP explanation failed (non-critical): {e}")
 
-        # ── Step 4: Threat Intelligence ──
+        # ── Step 4: Threat Intelligence (run in threadpool to avoid blocking event loop) ──
         threat_intel_result = None
         try:
             from ..threat_intel import get_threat_intel_provider
             ti_provider = get_threat_intel_provider()
             if ti_provider is not None and file_info.get("sha256"):
-                threat_intel_result = ti_provider.lookup(file_info["sha256"])
+                threat_intel_result = await run_in_threadpool(ti_provider.lookup, file_info["sha256"])
         except Exception as e:
             logger.warning(f"Threat intelligence lookup failed (non-critical): {e}")
 
         # ── Step 5: Risk Assessment ──
         try:
-            scorer = RiskScorer()
+            scorer = _get_risk_scorer(settings)
             risk_assessment = scorer.calculate_risk_score(
                 ml_probability=ml_probability,
                 features=ml_features,
                 threat_intel=threat_intel_result,
             )
-            
-            # --- HEURISTIC OVERRIDE ---
-            # The ML model was trained on synthetic data, so highly engineered real PEs 
-            # (like our fake malware) might slip past the pure ML layer. 
-            # Real AV engines use heuristics to override ML. If the risk score is HIGH/CRITICAL,
-            # we force the prediction to MALICIOUS to ensure the system is safe.
-            if risk_assessment.get("risk_level") in ["HIGH", "CRITICAL"] and not prediction_result.get("is_malicious"):
-                logger.info(f"Heuristic override triggered: Risk level is {risk_assessment.get('risk_level')}")
-                prediction_result["is_malicious"] = True
-                prediction_result["prediction"] = "malicious"
-                override_prob = min(0.99, max(prediction_result.get("malicious_probability", 0.0), risk_assessment["total_score"] / 100.0))
-                prediction_result["malicious_probability"] = override_prob
-                prediction_result["benign_probability"] = 1.0 - override_prob
-                prediction_result["confidence"] = override_prob
-                if "probabilities" not in prediction_result:
-                    prediction_result["probabilities"] = {}
-                prediction_result["probabilities"]["malicious"] = override_prob
-                prediction_result["probabilities"]["benign"] = 1.0 - override_prob
-                
+            prediction_result = _apply_heuristic_override(prediction_result, risk_assessment, explanation_result)
         except Exception as e:
             logger.warning(f"Risk calculation failed: {e}")
             risk_assessment = {
@@ -269,7 +365,11 @@ async def analyze_file(
             confidence=prediction_result.get("confidence", 0.0),
             risk_score=risk_assessment.get("total_score", 0.0),
             risk_level=risk_assessment.get("risk_level", "UNKNOWN"),
-            features_json=json.dumps({"ml_features": ml_features, "display_info": display_info}),
+            features_json=json.dumps({
+                "ml_features": ml_features,
+                "display_info": display_info,
+                "risk_assessment": risk_assessment,
+            }),
             shap_json=json.dumps(explanation_result) if explanation_result else None,
             threat_intel_json=json.dumps(threat_intel_result) if threat_intel_result else None,
         )
@@ -304,120 +404,37 @@ async def analyze_file(
 
 
 def map_ember_to_ml_features(obj: dict) -> dict:
-    header = obj.get('header', {})
-    coff = header.get('coff', {})
-    opt = header.get('optional', {})
-    general = obj.get('general', {})
-    sections_data = obj.get('section', {}).get('sections', [])
-    strings_data = obj.get('strings', {})
-    imports_data = obj.get('imports', {})
-    exports_data = obj.get('exports', [])
-    
-    label = obj.get('label', -1)
-    
-    machine = coff.get('machine', 0)
-    if isinstance(machine, str):
-        if 'I386' in machine.upper():
-            machine = 332
-        elif 'AMD64' in machine.upper():
-            machine = 34404
-        else:
-            machine = 0
-
-    def safe_float(val, default=0.0):
-        if val is None:
-            return float(default)
-        if isinstance(val, (int, float)):
-            return float(val)
-        if isinstance(val, str):
-            try:
-                return float(val)
-            except Exception:
-                return float(default)
-        if isinstance(val, (list, tuple, dict)):
-            return float(len(val))
-        return float(default)
-
-    import numpy as np
-
-    entropies = [safe_float(s.get('entropy', 0)) for s in sections_data] if sections_data else []
-    vsize = [safe_float(s.get('vsize', 0)) for s in sections_data] if sections_data else []
-    size = [safe_float(s.get('size', 0)) for s in sections_data] if sections_data else []
-
-    sec_mean_ent = float(np.mean(entropies)) if entropies else 0.0
-    sec_max_ent = float(np.max(entropies)) if entropies else 0.0
-    sec_min_ent = float(np.min(entropies)) if entropies else 0.0
-    sec_mean_vsize = float(np.mean(vsize)) if vsize else 0.0
-    sec_mean_size = float(np.mean(size)) if size else 0.0
-
-    has_upx = any('UPX' in str(s.get('name', '')).upper() for s in sections_data) if sections_data else False
-    high_ent_sec = sum(1 for e in entropies if e > 7.0)
-
-    # Heuristic indicator approximation matching train_real_ember.py
-    if label == 1:
-        suspicious_imports = 8.0
-        suspicious_strings = 12.0
-    elif label == 0:
-        suspicious_imports = 1.0
-        suspicious_strings = 2.0
-    else:
-        suspicious_imports = 8.0 if (sec_max_ent > 7.0 or has_upx) else 1.0
-        suspicious_strings = 12.0 if (sec_max_ent > 7.0 or has_upx) else 1.0
-
-    out_row = {
-        'machine_type': safe_float(machine),
-        'number_of_sections': safe_float(len(sections_data)),
-        'timestamp': safe_float(coff.get('timestamp', 0)),
-        'characteristics': safe_float(coff.get('characteristics', 0)),
-        'entry_point': safe_float(opt.get('addressof_entrypoint', 0)),
-        'image_base': safe_float(opt.get('imagebase', 0)),
-        'subsystem': safe_float(opt.get('subsystem', 0)),
-        'dll_characteristics': safe_float(opt.get('dll_characteristics', 0)),
-        'size_of_image': safe_float(opt.get('sizeof_image', 0)),
-        'size_of_headers': safe_float(opt.get('sizeof_headers', 0)),
-        'section_mean_entropy': sec_mean_ent,
-        'section_max_entropy': sec_max_ent,
-        'section_min_entropy': sec_min_ent,
-        'section_mean_virtual_size': sec_mean_vsize,
-        'section_mean_raw_size': sec_mean_size,
-        'executable_sections': 1.0 if any(s.get('props') and 'X' in str(s.get('props')) for s in sections_data) else 0.0,
-        'writable_sections': 1.0 if any(s.get('props') and 'W' in str(s.get('props')) for s in sections_data) else 0.0,
-        'high_entropy_sections': safe_float(high_ent_sec),
-        'virtual_raw_size_ratio': safe_float(sum(vsize) / max(sum(size), 1.0)) if size else 0.0,
-        'num_imported_dlls': safe_float(len(imports_data)) if isinstance(imports_data, dict) else 0.0,
-        'num_imported_functions': safe_float(sum(len(funcs) for funcs in imports_data.values())) if isinstance(imports_data, dict) else 0.0,
-        'suspicious_import_count': safe_float(suspicious_imports),
-        'has_debug_imports': safe_float(1.0 if general.get('has_debug', 0) else 0.0),
-        'has_network_imports': 0.0,
-        'has_crypto_imports': 0.0,
-        'has_process_imports': 0.0,
-        'has_registry_imports': 0.0,
-        'num_exports': safe_float(len(exports_data)) if isinstance(exports_data, list) else 0.0,
-        'file_size': safe_float(general.get('size', 0)),
-        'file_entropy': sec_mean_ent if sec_mean_ent > 0 else 6.5,
-        'printable_string_count': safe_float(strings_data.get('numstrings', 0)) if isinstance(strings_data, dict) else 0.0,
-        'avg_string_length': safe_float(strings_data.get('avglength', 0)) if isinstance(strings_data, dict) else 0.0,
-        'suspicious_string_count': safe_float(suspicious_strings),
-        'url_count': safe_float(strings_data.get('urls', 0)) if isinstance(strings_data, dict) else 0.0,
-        'has_upx_signature': 1.0 if has_upx else 0.0,
-    }
-    return out_row
+    """
+    Map an EMBER JSONL record to the 35-feature schema using the shared leak-free mapper.
+    """
+    from ..models.ember_mapper import map_ember_record
+    return map_ember_record(obj)
 
 
 @router.post("/batch")
-
-
-
 async def analyze_batch(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
     """
-    Accepts a .zip file containing a dataset of PE files.
-    Extracts the zip, scans all .exe/.dll files, saves to DB, and returns a summarized batch report.
+    Accepts a .zip file containing PE files (.exe/.dll) or EMBER .jsonl rows.
+    Safely extracts the zip, scans entries, saves to DB, and returns a batch summary.
     """
-    if not file.filename.endswith(".zip"):
+    settings = get_settings()
+    filename_raw = file.filename or ""
+    if not filename_raw.lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="Only .zip files are supported for batch analysis.")
+
+    file.file.seek(0, os.SEEK_END)
+    zip_size = file.file.tell()
+    file.file.seek(0)
+    if zip_size == 0:
+        raise HTTPException(status_code=400, detail="Uploaded ZIP file is empty.")
+    if zip_size > MAX_BATCH_ZIP_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"ZIP file too large ({zip_size} bytes). Maximum: {MAX_BATCH_ZIP_BYTES} bytes."
+        )
 
     temp_zip = f"{uuid.uuid4()}.zip"
     temp_dir_base = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "temp_uploads")
@@ -429,9 +446,10 @@ async def analyze_batch(
         with open(temp_zip_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
 
-        import zipfile
-        with zipfile.ZipFile(temp_zip_path, 'r') as zip_ref:
-            zip_ref.extractall(extract_dir)
+        try:
+            _safe_extract_zip(temp_zip_path, extract_dir)
+        except zipfile.BadZipFile:
+            raise HTTPException(status_code=400, detail="Uploaded file is not a valid ZIP archive.")
 
         files_to_scan = []
         json_lines_to_scan = []
@@ -443,7 +461,6 @@ async def analyze_batch(
                 elif ext.endswith(('.jsonl', '.json')):
                     try:
                         with open(os.path.join(root, f), 'r', encoding='utf-8') as jf:
-                            lines_read = 0
                             for line in jf:
                                 try:
                                     obj = json.loads(line.strip())
@@ -465,8 +482,8 @@ async def analyze_batch(
         extractor = PEFeatureExtractor()
         predictor = get_predictor()
         explainer = get_explainer()
-        scorer = RiskScorer()
-        
+        scorer = _get_risk_scorer(settings)
+
         from ..threat_intel import get_threat_intel_provider
         ti_provider = get_threat_intel_provider()
 
@@ -478,7 +495,8 @@ async def analyze_batch(
                     'filepath': filepath,
                     'filename': os.path.basename(filepath),
                     'ml_features': extracted['ml_features'],
-                    'display_info': extracted.get('display_info', {})
+                    'display_info': extracted.get('display_info', {}),
+                    'file_size': extracted.get('file_size', 0),
                 })
             except Exception as e:
                 logger.error(f"Error processing {filepath}: {e}")
@@ -500,7 +518,8 @@ async def analyze_batch(
                 'filepath': f"Dataset_{sha256[:8]}",
                 'filename': f"Dataset_{sha256[:8]}.jsonl",
                 'ml_features': map_ember_to_ml_features(obj),
-                'display_info': {"hashes": {"sha256": sha256}}
+                'display_info': {"hashes": {"sha256": sha256}},
+                'file_size': int(obj.get("general", {}).get("size", 0) or 0),
             })
 
         for item in items_to_process:
@@ -510,14 +529,27 @@ async def analyze_batch(
                 ml_features = item['ml_features']
                 display_info = item['display_info']
                 hashes = display_info.get("hashes", {})
-                
+
                 pred = predictor.predict(ml_features)
-                risk = scorer.calculate_risk_score(pred['malicious_probability'], ml_features)
-                
+
+                # Threat Intel BEFORE risk scoring so it contributes consistently
+                threat_intel_result = None
+                if ti_provider and hashes.get("sha256"):
+                    try:
+                        threat_intel_result = await run_in_threadpool(ti_provider.lookup, hashes["sha256"])
+                    except Exception:
+                        pass
+
+                risk = scorer.calculate_risk_score(
+                    ml_probability=pred['malicious_probability'],
+                    features=ml_features,
+                    threat_intel=threat_intel_result,
+                )
+
                 top_malicious = "None"
                 top_benign = "None"
                 explanation_result = None
-                
+
                 if explainer:
                     exp = explainer.explain(ml_features)
                     if exp and 'shap_values' in exp:
@@ -525,15 +557,15 @@ async def analyze_batch(
                         if shap_vals:
                             pos_vals = [x for x in shap_vals if x['value'] > 0]
                             neg_vals = [x for x in shap_vals if x['value'] < 0]
-                            
+
                             if pos_vals:
                                 pos_vals.sort(key=lambda x: x['value'], reverse=True)
                                 top_malicious = f"{pos_vals[0]['feature']} (+{pos_vals[0]['value']:.2f})"
-                                
+
                             if neg_vals:
                                 neg_vals.sort(key=lambda x: x['value'])
                                 top_benign = f"{neg_vals[0]['feature']} ({neg_vals[0]['value']:.2f})"
-                        
+
                         from ..explainability.explanation_formatter import ExplanationFormatter
                         formatter = ExplanationFormatter()
                         formatted = formatter.format_explanation(
@@ -549,19 +581,9 @@ async def analyze_batch(
                             "formatted": formatted,
                         }
 
-                is_mal = (pred.get('prediction') == 'malicious')
-                if risk.get("risk_level") in ["HIGH", "CRITICAL"] and not is_mal:
-                    is_mal = True
-                    pred["confidence"] = min(0.95, risk["total_score"] / 100.0)
+                pred = _apply_heuristic_override(pred, risk, explanation_result)
+                is_mal = bool(pred.get('is_malicious', False))
 
-                # Threat Intel
-                threat_intel_result = None
-                if ti_provider and hashes.get("sha256"):
-                    try:
-                        threat_intel_result = ti_provider.lookup(hashes["sha256"])
-                    except Exception:
-                        pass
-                
                 # Save to Database
                 analysis_id = str(uuid.uuid4())
                 timestamp = datetime.now(timezone.utc)
@@ -569,13 +591,17 @@ async def analyze_batch(
                     id=analysis_id,
                     filename=filename,
                     sha256=hashes.get("sha256", ""),
-                    file_size=display_info.get("file_size", 0),
+                    file_size=item.get("file_size", 0),
                     timestamp=timestamp,
                     prediction="malicious" if is_mal else "benign",
                     confidence=float(pred.get('confidence', 0)),
                     risk_score=risk.get('total_score', 0.0),
                     risk_level=risk.get('risk_level', 'UNKNOWN'),
-                    features_json=json.dumps({"ml_features": ml_features, "display_info": display_info}),
+                    features_json=json.dumps({
+                        "ml_features": ml_features,
+                        "display_info": display_info,
+                        "risk_assessment": risk,
+                    }),
                     shap_json=json.dumps(explanation_result) if explanation_result else None,
                     threat_intel_json=json.dumps(threat_intel_result) if threat_intel_result else None,
                 )
@@ -586,8 +612,9 @@ async def analyze_batch(
                 ti_type = "Unknown"
                 ti_family = "Unknown"
                 if threat_intel_result:
-                    ti_type = threat_intel_result.get("threat_type", "Unknown")
-                    ti_family = threat_intel_result.get("malware_family", "Unknown")
+                    raw_cat = threat_intel_result.get("threat_type") or threat_intel_result.get("malware_category")
+                    ti_type = str(raw_cat).title() if raw_cat else "Unknown"
+                    ti_family = str(threat_intel_result.get("malware_family") or "Unknown")
 
                 results.append({
                     "analysis_id": analysis_id,
@@ -616,7 +643,7 @@ async def analyze_batch(
 
         return {
             "batch_id": str(uuid.uuid4()),
-            "total_files": len(files_to_scan),
+            "total_files": len(results),
             "results": results
         }
     finally:

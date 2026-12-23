@@ -1,3 +1,4 @@
+import html
 import logging
 from typing import Dict, Any
 
@@ -139,58 +140,101 @@ class ReportGenerator:
         logger.info(f"Generating HTML report for analysis {analysis_data.get('analysis_id')}")
         
         # Safely extract data
-        file_info = analysis_data.get("file_info", {})
-        prediction = analysis_data.get("prediction", {})
-        risk_data = analysis_data.get("risk_assessment", {})
-        static_features = analysis_data.get("static_features", {})
-        explanation = analysis_data.get("explanation", {})
-        threat_intel = analysis_data.get("threat_intelligence")
-        
+        file_info = analysis_data.get("file_info") or {}
+        raw_prediction = analysis_data.get("prediction", {})
+        if isinstance(raw_prediction, dict):
+            prediction = raw_prediction
+        else:
+            pred_str = str(raw_prediction) if raw_prediction is not None else "UNKNOWN"
+            prediction = {
+                "prediction": pred_str,
+                "confidence": analysis_data.get("confidence", 0.0),
+                "malicious_probability": analysis_data.get("malicious_probability", 0.0),
+                "benign_probability": analysis_data.get("benign_probability", 0.0),
+            }
+        risk_data = analysis_data.get("risk_assessment") or {}
+        explanation = analysis_data.get("explanation") or {}
+        threat_intel = analysis_data.get("threat_intelligence") or analysis_data.get("threat_intel")
+
         css = self._generate_css()
-        
+
         # Risk assessment breakdown
-        risk_score = risk_data.get("total_score", 0)
-        risk_level = risk_data.get("risk_level", "UNKNOWN")
+        risk_score = float(risk_data.get("total_score", risk_data.get("score", analysis_data.get("risk_score", 0.0))) or 0.0)
+        risk_level = str(risk_data.get("risk_level", risk_data.get("level", analysis_data.get("risk_level", "UNKNOWN"))) or "UNKNOWN")
         risk_color = self.risk_colors.get(risk_level.upper(), "#6c757d")
-        
+
         # Prediction
-        pred_label = prediction.get("prediction", "UNKNOWN").upper()
+        pred_label = str(prediction.get("prediction", "UNKNOWN")).upper()
         pred_badge_class = "badge-malicious" if pred_label == "MALICIOUS" else "badge-benign"
-        pred_conf = prediction.get("confidence", 0.0) * 100
-        
+        pred_conf = float(prediction.get("confidence", 0.0) or 0.0) * 100
+        mal_prob = float(prediction.get("malicious_probability", 0.0) or 0.0) * 100
+        ben_prob = float(prediction.get("benign_probability", 0.0) or 0.0) * 100
+
+        # Resolve file metadata across both flat (/api/analyze) and nested (/api/analysis/{id}) shapes
+        hashes = file_info.get("hashes") if isinstance(file_info.get("hashes"), dict) else {}
+        sha256_val = hashes.get("sha256") or file_info.get("sha256") or analysis_data.get("hash_sha256") or "N/A"
+        sha1_val = hashes.get("sha1") or file_info.get("sha1") or analysis_data.get("hash_sha1") or "N/A"
+        md5_val = hashes.get("md5") or file_info.get("md5") or analysis_data.get("hash_md5") or "N/A"
+        file_size_val = file_info.get("file_size", file_info.get("size", analysis_data.get("file_size", "N/A")))
+        pe_info = file_info.get("pe_info") if isinstance(file_info.get("pe_info"), dict) else {}
+        arch_raw = file_info.get("architecture") or pe_info.get("machine") or file_info.get("machine_type", "N/A")
+        if arch_raw == 332:
+            arch_val = "x86 (32-bit)"
+        elif arch_raw == 34404:
+            arch_val = "x64 (64-bit)"
+        else:
+            arch_val = str(arch_raw)
+        subsystem_val = str(file_info.get("subsystem", pe_info.get("subsystem", "N/A")))
+
         # Breakdown HTML
         breakdown_html = ""
-        breakdown = risk_data.get("breakdown", {})
+        breakdown = risk_data.get("breakdown") or {}
         for component, scores in breakdown.items():
-            breakdown_html += f"<tr><td>{component.replace('_', ' ').title()}</td>"
-            breakdown_html += f"<td>{scores.get('score', 0):.1f} / {scores.get('max', 0):.1f}</td></tr>"
+            comp_label = html.escape(str(component).replace("_", " ").title())
+            if isinstance(scores, dict):
+                score_num = float(scores.get("score", 0.0) or 0.0)
+                max_num = float(scores.get("max", 0.0) or 0.0)
+                score_str = f"{score_num:.1f} / {max_num:.1f}"
+            else:
+                score_str = f"{float(scores or 0.0):.1f}"
+            breakdown_html += f"<tr><td>{comp_label}</td><td>{html.escape(score_str)}</td></tr>"
+        if not breakdown_html:
+            breakdown_html = "<tr><td colspan='2'>Detailed breakdown not stored for this record.</td></tr>"
 
         # Factors HTML
-        factors = risk_data.get("contributing_factors", [])
-        factors_html = "<ul>" + "".join(f"<li>{f}</li>" for f in factors) + "</ul>" if factors else "<p>None identified.</p>"
-        
-        # SHAP HTML
+        factors = risk_data.get("contributing_factors") or risk_data.get("factors") or []
+        factors_html = "<ul>" + "".join(f"<li>{html.escape(str(f))}</li>" for f in factors) + "</ul>" if factors else "<p>None identified.</p>"
+
+        # SHAP HTML (handles both [{'feature': ..., 'value': ...}] and [(feature, value)])
         shap_html = ""
-        if explanation and explanation.get("shap_values"):
-            shap_values = explanation.get("shap_values", [])
-            max_val = max([abs(v) for _, v in shap_values]) if shap_values else 1.0
-            if max_val == 0: max_val = 1.0 # Prevent division by zero
-            
+        raw_shap_values = explanation.get("shap_values") or []
+        normalized_shap = []
+        for item in raw_shap_values:
+            if isinstance(item, dict):
+                feat = item.get("feature", item.get("name", "unknown"))
+                val = float(item.get("value", 0.0) or 0.0)
+                normalized_shap.append((str(feat), val))
+            elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                normalized_shap.append((str(item[0]), float(item[1] or 0.0)))
+
+        if normalized_shap:
+            max_val = max(abs(v) for _, v in normalized_shap) or 1.0
+
             shap_html += """<table>
                 <thead><tr><th>Feature</th><th>Contribution Value</th><th>Impact</th></tr></thead><tbody>"""
-                
-            for feature, value in shap_values[:15]:  # Show top 15
+
+            for feature, value in normalized_shap[:15]:
                 direction = "positive" if value > 0 else "negative"
-                width = min(abs(value) / max_val * 50, 50)  # Max 50% width from center
-                
+                width = min(abs(value) / max_val * 50, 50)
+
                 shap_html += f"""
                 <tr>
-                    <td>{feature}</td>
+                    <td>{html.escape(feature)}</td>
                     <td>{value:.4f}</td>
                     <td>
                         <div class="shap-bar-container">
                             <div class="shap-axis"></div>
-                            <div class="shap-bar {direction}" style="width: {width}%;"></div>
+                            <div class="shap-bar {direction}" style="width: {width:.2f}%;"></div>
                         </div>
                     </td>
                 </tr>
@@ -200,19 +244,35 @@ class ReportGenerator:
             shap_html = "<p>Explainability data not available.</p>"
 
         # Threat Intel HTML
-        ti_html = ""
         if threat_intel:
-            provider = threat_intel.get("provider", "Unknown")
-            detections = threat_intel.get("malicious_detections", 0)
-            total = threat_intel.get("total_engines", 0)
-            family = threat_intel.get("malware_family", "Unknown")
+            provider = html.escape(str(threat_intel.get("provider", "Unknown")))
+            detections = threat_intel.get("detections", threat_intel.get("malicious_detections", threat_intel.get("positives", 0)))
+            total = threat_intel.get("total_engines", threat_intel.get("total", 0))
+            family = html.escape(str(threat_intel.get("malware_family") or "Unknown"))
+            category = html.escape(str(threat_intel.get("malware_category") or "Unknown"))
+            is_mock = bool(threat_intel.get("is_mock", False))
+            mock_note = "<p><em>Note: Simulated threat intelligence data (configure VT_API_KEY for live VirusTotal lookups).</em></p>" if is_mock else ""
             ti_html = f"""
+                {mock_note}
                 <p><strong>Provider:</strong> {provider}</p>
-                <p><strong>Detections:</strong> {detections} / {total}</p>
+                <p><strong>Detections:</strong> {html.escape(str(detections))} / {html.escape(str(total))}</p>
                 <p><strong>Malware Family:</strong> {family}</p>
+                <p><strong>Category:</strong> {category}</p>
             """
         else:
             ti_html = "<p>Threat intelligence data not available for this analysis.</p>"
+
+        esc_analysis_id = html.escape(str(analysis_data.get("analysis_id", "N/A")))
+        esc_timestamp = html.escape(str(analysis_data.get("timestamp", "N/A")))
+        esc_filename = html.escape(str(analysis_data.get("filename", "N/A")))
+        esc_size = html.escape(str(file_size_val))
+        esc_sha256 = html.escape(str(sha256_val))
+        esc_sha1 = html.escape(str(sha1_val))
+        esc_md5 = html.escape(str(md5_val))
+        esc_arch = html.escape(arch_val)
+        esc_subsystem = html.escape(subsystem_val)
+        esc_risk_level = html.escape(risk_level.upper())
+        esc_rec = html.escape(str(risk_data.get("recommendation", "N/A")))
 
         html_content = f"""<!DOCTYPE html>
 <html lang="en">
@@ -226,21 +286,21 @@ class ReportGenerator:
     <div class="container">
         <div class="header">
             <h1>XMalGuard Analysis Report</h1>
-            <p>Analysis ID: {analysis_data.get('analysis_id', 'N/A')}</p>
-            <p>Date: {analysis_data.get('timestamp', 'N/A')}</p>
+            <p>Analysis ID: {esc_analysis_id}</p>
+            <p>Date: {esc_timestamp}</p>
         </div>
-        
+
         <div class="section">
             <h2>File Information</h2>
             <table>
                 <tbody>
-                    <tr><th>Filename</th><td>{analysis_data.get('filename', 'N/A')}</td></tr>
-                    <tr><th>File Size</th><td>{file_info.get('file_size', 'N/A')} bytes</td></tr>
-                    <tr><th>SHA-256</th><td>{file_info.get('hashes', {}).get('sha256', 'N/A')}</td></tr>
-                    <tr><th>SHA-1</th><td>{file_info.get('hashes', {}).get('sha1', 'N/A')}</td></tr>
-                    <tr><th>MD5</th><td>{file_info.get('hashes', {}).get('md5', 'N/A')}</td></tr>
-                    <tr><th>Architecture</th><td>{file_info.get('architecture', 'N/A')}</td></tr>
-                    <tr><th>Subsystem</th><td>{file_info.get('subsystem', 'N/A')}</td></tr>
+                    <tr><th>Filename</th><td>{esc_filename}</td></tr>
+                    <tr><th>File Size</th><td>{esc_size} bytes</td></tr>
+                    <tr><th>SHA-256</th><td>{esc_sha256}</td></tr>
+                    <tr><th>SHA-1</th><td>{esc_sha1}</td></tr>
+                    <tr><th>MD5</th><td>{esc_md5}</td></tr>
+                    <tr><th>Architecture</th><td>{esc_arch}</td></tr>
+                    <tr><th>Subsystem</th><td>{esc_subsystem}</td></tr>
                 </tbody>
             </table>
         </div>
@@ -248,17 +308,17 @@ class ReportGenerator:
         <div class="section">
             <h2>Malware Prediction</h2>
             <p>
-                <span class="badge {pred_badge_class}">{pred_label}</span>
+                <span class="badge {pred_badge_class}">{html.escape(pred_label)}</span>
                 <strong style="margin-left: 15px;">Confidence:</strong> {pred_conf:.2f}%
             </p>
-            <p>Malicious Probability: {prediction.get('malicious_probability', 0.0) * 100:.2f}% | Benign Probability: {prediction.get('benign_probability', 0.0) * 100:.2f}%</p>
+            <p>Malicious Probability: {mal_prob:.2f}% | Benign Probability: {ben_prob:.2f}%</p>
         </div>
 
         <div class="section">
             <h2>Risk Assessment</h2>
             <p>
-                <strong>Risk Score:</strong> {risk_score:.1f} / 100 
-                <span class="badge" style="background-color: {risk_color}; margin-left: 10px;">{risk_level} RISK</span>
+                <strong>Risk Score:</strong> {risk_score:.1f} / 100
+                <span class="badge" style="background-color: {risk_color}; margin-left: 10px;">{esc_risk_level} RISK</span>
             </p>
             <h3>Score Breakdown</h3>
             <table>
@@ -268,7 +328,7 @@ class ReportGenerator:
             <h3>Contributing Factors</h3>
             {factors_html}
             <h3>Recommendation</h3>
-            <p>{risk_data.get('recommendation', 'N/A')}</p>
+            <p>{esc_rec}</p>
         </div>
 
         <div class="section">

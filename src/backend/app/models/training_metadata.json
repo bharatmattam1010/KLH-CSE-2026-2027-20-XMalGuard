@@ -1,0 +1,308 @@
+{
+  "timestamp": "2026-12-23T03:11:28.010616+00:00",
+  "dataset": "EMBER 2018 (local train_features_0..5.jsonl + official test_features.jsonl)",
+  "leak_free": true,
+  "notes": "suspicious_import_count and import flags derived strictly from actual PE import API names; suspicious_string_count set to 0.0 during EMBER JSONL training (no label leakage); file_entropy computed from EMBER 256-bin byte histogram; high_entropy_sections threshold > 6.5.",
+  "selected_model": "RandomForestClassifier",
+  "model_type": "RandomForestClassifier",
+  "train_size": 48000,
+  "val_size": 12000,
+  "test_size": 20000,
+  "feature_count": 35,
+  "selected_val_metrics": {
+    "split": "val",
+    "accuracy": 0.9516666666666667,
+    "precision": 0.9569983136593592,
+    "recall": 0.9458333333333333,
+    "f1": 0.9513830678960603,
+    "roc_auc": 0.9907059444444445,
+    "pr_auc": 0.9916169488491186,
+    "fpr": 0.0425,
+    "fnr": 0.05416666666666667,
+    "confusion_matrix": [
+      [
+        5745,
+        255
+      ],
+      [
+        325,
+        5675
+      ]
+    ],
+    "avg_inference_ms_per_sample": 0.009851558333328587,
+    "train_seconds": 2.27
+  },
+  "selected_test_metrics": {
+    "split": "test",
+    "accuracy": 0.9293,
+    "precision": 0.919320179722602,
+    "recall": 0.9412,
+    "f1": 0.9301314359126396,
+    "roc_auc": 0.9817881300000001,
+    "pr_auc": 0.9832634382606543,
+    "fpr": 0.0826,
+    "fnr": 0.0588,
+    "confusion_matrix": [
+      [
+        9174,
+        826
+      ],
+      [
+        588,
+        9412
+      ]
+    ],
+    "avg_inference_ms_per_sample": 0.0070866550000005185,
+    "train_seconds": 2.27
+  },
+  "validation_performances": {
+    "LogisticRegression": {
+      "split": "val",
+      "accuracy": 0.7461666666666666,
+      "precision": 0.7273706896551724,
+      "recall": 0.7875,
+      "f1": 0.7562419974391805,
+      "roc_auc": 0.8317855277777778,
+      "pr_auc": 0.8006939891119433,
+      "fpr": 0.2951666666666667,
+      "fnr": 0.2125,
+      "confusion_matrix": [
+        [
+          4229,
+          1771
+        ],
+        [
+          1275,
+          4725
+        ]
+      ],
+      "avg_inference_ms_per_sample": 8.580000000317038e-05,
+      "train_seconds": 0.19
+    },
+    "RandomForestClassifier": {
+      "split": "val",
+      "accuracy": 0.9516666666666667,
+      "precision": 0.9569983136593592,
+      "recall": 0.9458333333333333,
+      "f1": 0.9513830678960603,
+      "roc_auc": 0.9907059444444445,
+      "pr_auc": 0.9916169488491186,
+      "fpr": 0.0425,
+      "fnr": 0.05416666666666667,
+      "confusion_matrix": [
+        [
+          5745,
+          255
+        ],
+        [
+          325,
+          5675
+        ]
+      ],
+      "avg_inference_ms_per_sample": 0.009851558333328587,
+      "train_seconds": 2.27
+    },
+    "HistGradientBoostingClassifier": {
+      "split": "val",
+      "accuracy": 0.9350833333333334,
+      "precision": 0.9318444995864351,
+      "recall": 0.9388333333333333,
+      "f1": 0.9353258613532586,
+      "roc_auc": 0.9849088194444446,
+      "pr_auc": 0.9859175501074684,
+      "fpr": 0.06866666666666667,
+      "fnr": 0.06116666666666667,
+      "confusion_matrix": [
+        [
+          5588,
+          412
+        ],
+        [
+          367,
+          5633
+        ]
+      ],
+      "avg_inference_ms_per_sample": 0.004388458333342745,
+      "train_seconds": 1.94
+    },
+    "XGBClassifier": {
+      "split": "val",
+      "accuracy": 0.9416666666666667,
+      "precision": 0.9403456297773347,
+      "recall": 0.9431666666666667,
+      "f1": 0.9417540356132468,
+      "roc_auc": 0.9876779722222223,
+      "pr_auc": 0.9885174490733835,
+      "fpr": 0.059833333333333336,
+      "fnr": 0.05683333333333333,
+      "confusion_matrix": [
+        [
+          5641,
+          359
+        ],
+        [
+          341,
+          5659
+        ]
+      ],
+      "avg_inference_ms_per_sample": 0.0015967250000130662,
+      "train_seconds": 2.63
+    }
+  },
+  "test_performances": {
+    "LogisticRegression": {
+      "split": "test",
+      "accuracy": 0.7444,
+      "precision": 0.7104719255942129,
+      "recall": 0.825,
+      "f1": 0.7634647418101055,
+      "roc_auc": 0.838057975,
+      "pr_auc": 0.8381571765860509,
+      "fpr": 0.3362,
+      "fnr": 0.175,
+      "confusion_matrix": [
+        [
+          6638,
+          3362
+        ],
+        [
+          1750,
+          8250
+        ]
+      ],
+      "avg_inference_ms_per_sample": 6.173000000444517e-05,
+      "train_seconds": 0.19
+    },
+    "RandomForestClassifier": {
+      "split": "test",
+      "accuracy": 0.9293,
+      "precision": 0.919320179722602,
+      "recall": 0.9412,
+      "f1": 0.9301314359126396,
+      "roc_auc": 0.9817881300000001,
+      "pr_auc": 0.9832634382606543,
+      "fpr": 0.0826,
+      "fnr": 0.0588,
+      "confusion_matrix": [
+        [
+          9174,
+          826
+        ],
+        [
+          588,
+          9412
+        ]
+      ],
+      "avg_inference_ms_per_sample": 0.0070866550000005185,
+      "train_seconds": 2.27
+    },
+    "HistGradientBoostingClassifier": {
+      "split": "test",
+      "accuracy": 0.90715,
+      "precision": 0.8794855065709759,
+      "recall": 0.9436,
+      "f1": 0.9104153601234984,
+      "roc_auc": 0.9708742300000002,
+      "pr_auc": 0.9670973036289183,
+      "fpr": 0.1293,
+      "fnr": 0.0564,
+      "confusion_matrix": [
+        [
+          8707,
+          1293
+        ],
+        [
+          564,
+          9436
+        ]
+      ],
+      "avg_inference_ms_per_sample": 0.0037259299999959695,
+      "train_seconds": 1.94
+    },
+    "XGBClassifier": {
+      "split": "test",
+      "accuracy": 0.91525,
+      "precision": 0.8920781795864413,
+      "recall": 0.9448,
+      "f1": 0.9176824826380457,
+      "roc_auc": 0.9755609949999999,
+      "pr_auc": 0.974326503910533,
+      "fpr": 0.1143,
+      "fnr": 0.0552,
+      "confusion_matrix": [
+        [
+          8857,
+          1143
+        ],
+        [
+          552,
+          9448
+        ]
+      ],
+      "avg_inference_ms_per_sample": 0.0010833000000047832,
+      "train_seconds": 2.63
+    }
+  },
+  "top_feature_importances": [
+    {
+      "feature": "characteristics",
+      "importance": 0.07586
+    },
+    {
+      "feature": "section_max_entropy",
+      "importance": 0.07131
+    },
+    {
+      "feature": "num_imported_functions",
+      "importance": 0.05517
+    },
+    {
+      "feature": "avg_string_length",
+      "importance": 0.05493
+    },
+    {
+      "feature": "url_count",
+      "importance": 0.05418
+    },
+    {
+      "feature": "timestamp",
+      "importance": 0.05318
+    },
+    {
+      "feature": "file_entropy",
+      "importance": 0.04631
+    },
+    {
+      "feature": "subsystem",
+      "importance": 0.04131
+    },
+    {
+      "feature": "file_size",
+      "importance": 0.03875
+    },
+    {
+      "feature": "virtual_raw_size_ratio",
+      "importance": 0.03731
+    },
+    {
+      "feature": "section_mean_entropy",
+      "importance": 0.03618
+    },
+    {
+      "feature": "printable_string_count",
+      "importance": 0.03585
+    },
+    {
+      "feature": "num_imported_dlls",
+      "importance": 0.03541
+    },
+    {
+      "feature": "section_mean_virtual_size",
+      "importance": 0.03372
+    },
+    {
+      "feature": "section_mean_raw_size",
+      "importance": 0.03216
+    }
+  ]
+}

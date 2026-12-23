@@ -43,7 +43,7 @@ def analyze_sections(pe) -> dict:
         raw_sizes = []
         
         for section in pe.sections:
-            name = section.Name.decode('utf-8', 'ignore').rstrip('\\x00')
+            name = section.Name.decode('utf-8', 'ignore').rstrip('\x00')
             entropy = calculate_entropy(section.get_data())
             vsize = section.Misc_VirtualSize
             rsize = section.SizeOfRawData

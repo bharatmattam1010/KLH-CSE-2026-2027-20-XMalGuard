@@ -3,20 +3,27 @@ import logging
 logger = logging.getLogger(__name__)
 
 SUSPICIOUS_APIS = {
-    'VirtualAlloc', 'VirtualProtect', 'CreateRemoteThread', 'WriteProcessMemory',
-    'NtUnmapViewOfSection', 'QueueUserAPC', 'SetWindowsHookEx', 'GetProcAddress',
-    'LoadLibraryA', 'LoadLibraryW', 'URLDownloadToFile', 'InternetOpen',
-    'HttpOpenRequest', 'WinExec', 'ShellExecute', 'CreateProcess',
-    'RegSetValueEx', 'RegCreateKeyEx', 'CryptEncrypt', 'CryptDecrypt',
-    'IsDebuggerPresent', 'GetTickCount', 'Sleep', 'NtQueryInformationProcess',
-    'OpenProcess'
+    'VirtualAlloc', 'VirtualAllocEx', 'VirtualProtect', 'VirtualProtectEx',
+    'CreateRemoteThread', 'WriteProcessMemory', 'ReadProcessMemory',
+    'NtUnmapViewOfSection', 'QueueUserAPC', 'SetWindowsHookEx', 'SetWindowsHookExA', 'SetWindowsHookExW',
+    'GetProcAddress', 'LoadLibraryA', 'LoadLibraryW', 'LoadLibraryExA', 'LoadLibraryExW',
+    'URLDownloadToFile', 'URLDownloadToFileA', 'URLDownloadToFileW',
+    'InternetOpen', 'InternetOpenA', 'InternetOpenW',
+    'HttpOpenRequest', 'HttpOpenRequestA', 'HttpOpenRequestW',
+    'WinExec', 'ShellExecute', 'ShellExecuteA', 'ShellExecuteW',
+    'CreateProcess', 'CreateProcessA', 'CreateProcessW',
+    'RegSetValueEx', 'RegSetValueExA', 'RegSetValueExW',
+    'RegCreateKeyEx', 'RegCreateKeyExA', 'RegCreateKeyExW',
+    'CryptEncrypt', 'CryptDecrypt',
+    'IsDebuggerPresent', 'CheckRemoteDebuggerPresent', 'GetTickCount', 'Sleep',
+    'NtQueryInformationProcess', 'OpenProcess'
 }
 
-debug_imports = {'IsDebuggerPresent', 'CheckRemoteDebuggerPresent', 'NtQueryInformationProcess', 'GetTickCount', 'OutputDebugString'}
-network_imports = {'InternetOpen', 'HttpOpenRequest', 'URLDownloadToFile', 'WSAStartup', 'connect', 'send', 'recv', 'InternetConnect', 'HttpSendRequest', 'socket'}
-crypto_imports = {'CryptEncrypt', 'CryptDecrypt', 'CryptGenKey', 'CryptAcquireContext', 'CryptHashData', 'CryptDeriveKey'}
-process_imports = {'CreateProcess', 'OpenProcess', 'CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'NtUnmapViewOfSection', 'QueueUserAPC', 'TerminateProcess'}
-registry_imports = {'RegSetValueEx', 'RegCreateKeyEx', 'RegOpenKeyEx', 'RegDeleteKey', 'RegDeleteValue'}
+debug_imports = {'IsDebuggerPresent', 'CheckRemoteDebuggerPresent', 'NtQueryInformationProcess', 'GetTickCount', 'OutputDebugString', 'OutputDebugStringA', 'OutputDebugStringW'}
+network_imports = {'InternetOpen', 'InternetOpenA', 'InternetOpenW', 'HttpOpenRequest', 'HttpOpenRequestA', 'HttpOpenRequestW', 'URLDownloadToFile', 'URLDownloadToFileA', 'URLDownloadToFileW', 'WSAStartup', 'connect', 'send', 'recv', 'InternetConnect', 'InternetConnectA', 'InternetConnectW', 'HttpSendRequest', 'HttpSendRequestA', 'HttpSendRequestW', 'socket'}
+crypto_imports = {'CryptEncrypt', 'CryptDecrypt', 'CryptGenKey', 'CryptAcquireContext', 'CryptAcquireContextA', 'CryptAcquireContextW', 'CryptHashData', 'CryptDeriveKey'}
+process_imports = {'CreateProcess', 'CreateProcessA', 'CreateProcessW', 'OpenProcess', 'CreateRemoteThread', 'WriteProcessMemory', 'VirtualAllocEx', 'NtUnmapViewOfSection', 'QueueUserAPC', 'TerminateProcess'}
+registry_imports = {'RegSetValueEx', 'RegSetValueExA', 'RegSetValueExW', 'RegCreateKeyEx', 'RegCreateKeyExA', 'RegCreateKeyExW', 'RegOpenKeyEx', 'RegOpenKeyExA', 'RegOpenKeyExW', 'RegDeleteKey', 'RegDeleteKeyA', 'RegDeleteKeyW', 'RegDeleteValue', 'RegDeleteValueA', 'RegDeleteValueW'}
 
 def analyze_imports(pe) -> dict:
     """

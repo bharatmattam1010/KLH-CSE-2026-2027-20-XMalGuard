@@ -87,40 +87,29 @@ class MockThreatIntelProvider(ThreatIntelProvider):
         }
 
     def lookup(self, file_hash: str, hash_type: str = 'sha256') -> Dict[str, Any]:
-        """Look up a file hash in the mock data or generate a deterministic mock report."""
-        import random
-        
-        # Check hardcoded first
-        result = self.mock_data.get(file_hash.lower())
+        """Look up a file hash in the mock data without randomly flagging unknown files."""
+        # Check known demo hashes first
+        result = self.mock_data.get((file_hash or "").lower())
         if result:
             return result
-            
-        # Generate deterministic mock data for ANY other hash so the UI always has data to show
-        # Seed random with the hash string so the same file always gets the same mock TI result
-        try:
-            random.seed(int(file_hash[:8], 16))
-        except:
-            random.seed(file_hash)
-            
-        is_malicious_mock = random.random() > 0.7  # 30% chance to be flagged in mock intel
-        detections = random.randint(10, 55) if is_malicious_mock else 0
-        total = 70
-        
+
+        # Unknown hash: return neutral simulated response so risk scoring is not polluted by RNG
         return {
-            'available': True,
+            'available': False,
             'provider': 'MockThreatIntel (Demo)',
             'is_mock': True,
-            'disclaimer': 'This is simulated threat intelligence data for demonstration purposes only.',
-            'detections': detections,
-            'total_engines': total,
-            'detection_rate': detections / total,
-            'malware_family': 'Trojan.Generic' if is_malicious_mock else 'Unknown',
-            'malware_category': 'trojan' if is_malicious_mock else 'clean',
-            'reputation_score': -80 if is_malicious_mock else 100,
-            'last_analysis_date': '2024-03-20T10:30:00Z',
+            'disclaimer': 'No simulated threat intelligence entry for this hash. Configure VT_API_KEY for live VirusTotal lookups.',
+            'detections': 0,
+            'positives': 0,
+            'total_engines': 0,
+            'detection_rate': 0.0,
+            'malware_family': 'Unknown',
+            'malware_category': 'unknown',
+            'reputation_score': None,
+            'last_analysis_date': '',
             'engine_results': [],
-            'tags': ['trojan', 'suspicious'] if is_malicious_mock else ['clean'],
-            'error': None
+            'tags': [],
+            'error': 'Hash not found in mock dataset (VT_API_KEY not configured).'
         }
 
     def is_available(self) -> bool:

@@ -69,8 +69,9 @@ class VirusTotalProvider(ThreatIntelProvider):
                 detection_rate = detections / total_engines if total_engines > 0 else 0.0
                 
                 pop_threat_class = data.get('popular_threat_classification', {})
-                malware_family = pop_threat_class.get('popular_threat_category', [{}])[0].get('value') if pop_threat_class.get('popular_threat_category') else None
-                malware_category = pop_threat_class.get('suggested_threat_label')
+                cat_list = pop_threat_class.get('popular_threat_category') or []
+                malware_category = cat_list[0].get('value') if cat_list else None
+                malware_family = pop_threat_class.get('suggested_threat_label')
                 reputation_score = data.get('reputation', None)
                 last_analysis_date = str(data.get('last_analysis_date', ''))
                 

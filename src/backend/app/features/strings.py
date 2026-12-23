@@ -70,17 +70,22 @@ def analyze_strings(file_path: str) -> dict:
         
         suspicious_found = []
         url_pattern = re.compile(r'https?://', re.IGNORECASE)
-        
+        kw_patterns = [
+            re.compile(r'\b' + re.escape(kw) + r'\b', re.IGNORECASE)
+            if kw in {'c2', 'control', 'command', 'hack', 'miner'}
+            else re.compile(re.escape(kw), re.IGNORECASE)
+            for kw in SUSPICIOUS_KEYWORDS
+        ]
+
         for s in strings:
-            s_lower = s.lower()
-            if url_pattern.search(s_lower):
+            if url_pattern.search(s):
                 features['url_count'] += 1
-                
-            for kw in SUSPICIOUS_KEYWORDS:
-                if kw in s_lower:
+
+            for pat in kw_patterns:
+                if pat.search(s):
                     features['suspicious_string_count'] += 1
                     suspicious_found.append(s)
-                    break # avoid counting same string multiple times for different keywords
+                    break  # avoid counting same string multiple times for different keywords
                     
         # Limit to first 20 for display
         features['suspicious_strings_found'] = suspicious_found[:20]

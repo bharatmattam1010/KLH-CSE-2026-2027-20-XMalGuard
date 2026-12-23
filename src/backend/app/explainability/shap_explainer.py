@@ -18,7 +18,16 @@ class ShapExplainer:
     Module for explaining machine learning model predictions using SHAP (SHapley Additive exPlanations).
     """
 
-    def __init__(self, model_path: str, scaler_path: str, feature_names_path: str, background_data_path: str = None):
+    def __init__(
+        self,
+        model_path: str,
+        scaler_path: str,
+        feature_names_path: str,
+        background_data_path: str = None,
+        model=None,
+        scaler=None,
+        feature_names: Optional[List[str]] = None,
+    ):
         """
         Initialize the ShapExplainer.
 
@@ -27,18 +36,24 @@ class ShapExplainer:
             scaler_path: Path to the fitted scaler (.joblib or .pkl).
             feature_names_path: Path to the JSON file containing the list of feature names.
             background_data_path: Optional path to background data for KernelExplainer.
+            model: Optional pre-loaded model instance to avoid reloading from disk.
+            scaler: Optional pre-loaded scaler instance to avoid reloading from disk.
+            feature_names: Optional pre-loaded ordered feature names list.
         """
         self.model_path = model_path
         self.scaler_path = scaler_path
         self.feature_names_path = feature_names_path
         self.background_data_path = background_data_path
-        
-        self.model = None
-        self.scaler = None
-        self.feature_names = []
+
+        self.model = model
+        self.scaler = scaler
+        self.feature_names = list(feature_names) if feature_names is not None else []
         self.explainer = None
-        
-        self._load_assets()
+
+        if self.model is None or self.scaler is None or not self.feature_names:
+            self._load_assets()
+        else:
+            logger.info("Reusing pre-loaded model, scaler, and feature names for ShapExplainer.")
         self._create_explainer()
 
     def _load_assets(self) -> None:
@@ -116,20 +131,21 @@ class ShapExplainer:
             
             # For classification, shap_values might be a list of arrays (one per class)
             # We want the values for class 1 (malicious)
+            ev = self.explainer.expected_value
             if isinstance(shap_values_raw, list):
                 shap_values_array = shap_values_raw[1][0]
-                base_value = float(self.explainer.expected_value[1])
+                base_value = float(ev[1]) if hasattr(ev, '__len__') and len(ev) > 1 else float(np.ravel(ev)[0])
             else:
                 # Some versions/models return shape (samples, features, classes)
                 if len(shap_values_raw.shape) == 3:
                     shap_values_array = shap_values_raw[0, :, 1]
-                    base_value = float(self.explainer.expected_value[1])
+                    base_value = float(ev[1]) if hasattr(ev, '__len__') and len(ev) > 1 else float(np.ravel(ev)[0])
                 elif len(shap_values_raw.shape) == 2 and shap_values_raw.shape[0] == 1:
                     shap_values_array = shap_values_raw[0]
-                    base_value = float(self.explainer.expected_value) if not isinstance(self.explainer.expected_value, list) else float(self.explainer.expected_value[1])
+                    base_value = float(ev[1]) if hasattr(ev, '__len__') and len(ev) > 1 else float(np.ravel(ev)[0])
                 else:
                     shap_values_array = shap_values_raw[0]
-                    base_value = float(self.explainer.expected_value)
+                    base_value = float(np.ravel(ev)[0]) if hasattr(ev, '__len__') else float(ev)
             
             # Pair features with their SHAP values
             shap_pairs = list(zip(self.feature_names, shap_values_array))

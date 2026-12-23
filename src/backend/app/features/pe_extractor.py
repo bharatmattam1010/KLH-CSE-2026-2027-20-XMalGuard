@@ -83,8 +83,8 @@ class PEFeatureExtractor:
         if hasattr(pe, 'sections'):
             for section in pe.sections:
                 try:
-                    name = section.Name.decode('utf-8', 'ignore')
-                    if name.startswith('UPX'):
+                    name = section.Name.decode('utf-8', 'ignore').rstrip('\x00')
+                    if 'UPX' in name.upper():
                         has_upx_signature = 1
                         break
                 except Exception:

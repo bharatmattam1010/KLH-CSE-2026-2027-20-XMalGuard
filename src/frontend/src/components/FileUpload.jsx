@@ -22,8 +22,10 @@ function FileUpload({ onAnalysisComplete, onBatchAnalysisComplete }) {
       return;
     }
 
-    if (selected.size > 10000 * 1024 * 1024) {
-      setError('File is too large. Maximum size is 10GB.');
+    const isZip = /\.zip$/i.test(selected.name);
+    const maxBytes = (isZip ? 100 : 50) * 1024 * 1024;
+    if (selected.size > maxBytes) {
+      setError(`File is too large. Maximum size is ${isZip ? '100 MB for .zip archives' : '50 MB for .exe/.dll files'}.`);
       return;
     }
 
@@ -100,7 +102,7 @@ function FileUpload({ onAnalysisComplete, onBatchAnalysisComplete }) {
           >
             Browse Files
           </button>
-          <p style={{fontSize: '0.85em', color: 'var(--text-light)'}}>Supported formats: .exe, .dll, or .zip (Max 10GB)</p>
+          <p style={{fontSize: '0.85em', color: 'var(--text-light)'}}>Supported formats: .exe, .dll (max 50 MB), or .zip (max 100 MB)</p>
         </div>
       </div>
 
