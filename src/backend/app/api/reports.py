@@ -43,13 +43,19 @@ def get_report(
         ml_features = features.get("ml_features", features) if isinstance(features, dict) else {}
         display_info = features.get("display_info", {}) if isinstance(features, dict) else {}
         stored_risk = features.get("risk_assessment") if isinstance(features, dict) else None
+        stored_triage = features.get("triage") if isinstance(features, dict) else None
         hashes = display_info.get("hashes", {}) if isinstance(display_info, dict) else {}
 
         pred_str = (record.prediction or "unknown").lower()
+        is_unc = pred_str == "uncertain"
         is_mal = pred_str == "malicious"
         conf = float(record.confidence or 0.0)
-        mal_prob = conf if is_mal else max(0.0, 1.0 - conf)
-        ben_prob = max(0.0, 1.0 - conf) if is_mal else conf
+        if isinstance(stored_triage, dict) and stored_triage.get("calibrated_probability") is not None:
+            mal_prob = float(stored_triage["calibrated_probability"])
+            ben_prob = 1.0 - mal_prob
+        else:
+            mal_prob = conf if is_mal else max(0.0, 1.0 - conf)
+            ben_prob = max(0.0, 1.0 - conf) if is_mal else conf
 
         risk_assessment = stored_risk if isinstance(stored_risk, dict) else {
             "total_score": float(record.risk_score or 0.0),
@@ -84,9 +90,15 @@ def get_report(
             },
             "prediction": {
                 "prediction": pred_str,
+                "triage_verdict": stored_triage.get("triage_verdict") if isinstance(stored_triage, dict) else ("UNCERTAIN" if is_unc else pred_str.upper()),
+                "triage_action": stored_triage.get("triage_action") if isinstance(stored_triage, dict) else ("Escalate to Dynamic Sandbox" if is_unc else ("Auto-Quarantine" if is_mal else "Auto-Allow")),
+                "prediction_set": stored_triage.get("prediction_set", []) if isinstance(stored_triage, dict) else [],
+                "is_uncertain": is_unc,
                 "confidence": conf,
                 "malicious_probability": mal_prob,
                 "benign_probability": ben_prob,
+                "raw_malicious_probability": stored_triage.get("raw_malicious_probability") if isinstance(stored_triage, dict) else None,
+                "conformal": stored_triage.get("conformal") if isinstance(stored_triage, dict) else None,
             },
             "risk_assessment": risk_assessment,
             "static_features": features,

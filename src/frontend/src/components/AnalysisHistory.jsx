@@ -75,12 +75,14 @@ function AnalysisHistory({ onViewAnalysis }) {
     }
   };
 
-  const checkIsMalicious = (record) => {
-    if (!record) return false;
-    if (record.prediction?.is_malicious !== undefined) return Boolean(record.prediction.is_malicious);
-    if (typeof record.prediction === 'string') return record.prediction.toLowerCase() === 'malicious';
-    if (typeof record.prediction?.prediction === 'string') return record.prediction.prediction.toLowerCase() === 'malicious';
-    return false;
+  const getVerdict = (record) => {
+    if (!record) return 'BENIGN';
+    if (record.prediction?.is_uncertain === true) return 'UNCERTAIN';
+    if (typeof record.prediction?.triage_verdict === 'string') return record.prediction.triage_verdict.toUpperCase();
+    if (record.prediction?.is_malicious === true) return 'MALICIOUS';
+    if (typeof record.prediction === 'string') return record.prediction.toUpperCase();
+    if (typeof record.prediction?.prediction === 'string') return record.prediction.prediction.toUpperCase();
+    return 'BENIGN';
   };
 
   const getConfidence = (record) => {
@@ -90,8 +92,9 @@ function AnalysisHistory({ onViewAnalysis }) {
 
   if (loading && history.length === 0) return <div>Loading history...</div>;
 
-  const maliciousCount = history.filter(checkIsMalicious).length;
-  const benignCount = history.length - maliciousCount;
+  const maliciousCount = history.filter(r => getVerdict(r) === 'MALICIOUS').length;
+  const uncertainCount = history.filter(r => getVerdict(r) === 'UNCERTAIN').length;
+  const benignCount = history.filter(r => getVerdict(r) === 'BENIGN').length;
   const totalPages = Math.max(1, Math.ceil(totalCount / limit));
 
   return (
@@ -113,6 +116,12 @@ function AnalysisHistory({ onViewAnalysis }) {
                 {maliciousCount}
               </div>
               <div style={{ fontSize: '12px', color: 'var(--text-light)', textTransform: 'uppercase' }}>Malicious (This Page)</div>
+            </div>
+            <div style={{ flex: 1, minWidth: '120px', padding: '15px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '8px', textAlign: 'center' }}>
+              <div style={{ fontSize: '24px', fontWeight: 'bold', color: 'var(--uncertain)' }}>
+                {uncertainCount}
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--text-light)', textTransform: 'uppercase' }}>Uncertain (This Page)</div>
             </div>
             <div style={{ flex: 1, minWidth: '120px', padding: '15px', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '8px', textAlign: 'center' }}>
               <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#28a745' }}>
@@ -142,12 +151,15 @@ function AnalysisHistory({ onViewAnalysis }) {
             </thead>
             <tbody>
               {history.map((record) => {
-                const isMal = checkIsMalicious(record);
+                const verdict = getVerdict(record);
+                const isMal = verdict === 'MALICIOUS';
+                const isUnc = verdict === 'UNCERTAIN';
                 const filename = record.file_info?.filename || record.filename || 'Unknown';
                 const sha = record.file_info?.hashes?.sha256 || record.sha256 || '';
                 const dateStr = record.created_at || record.timestamp || '';
                 const riskLevel = record.risk_assessment?.level || record.risk_level || (isMal ? 'CRITICAL' : 'LOW');
                 const riskScore = record.risk_assessment?.score ?? record.risk_score ?? (isMal ? 75 : 10);
+                const verdictBadge = isUnc ? 'badge-uncertain' : (isMal ? 'badge-critical' : 'badge-low');
 
                 return (
                   <tr
@@ -159,8 +171,8 @@ function AnalysisHistory({ onViewAnalysis }) {
                     <td style={{fontFamily: 'monospace'}}>{truncate(sha)}</td>
                     <td>{dateStr ? new Date(dateStr).toLocaleString() : 'N/A'}</td>
                     <td>
-                      <span className={`badge ${isMal ? 'badge-critical' : 'badge-low'}`}>
-                        {isMal ? 'MALICIOUS' : 'BENIGN'} ({getConfidence(record)}%)
+                      <span className={`badge ${verdictBadge}`}>
+                        {verdict} ({getConfidence(record)}%)
                       </span>
                     </td>
                     <td>

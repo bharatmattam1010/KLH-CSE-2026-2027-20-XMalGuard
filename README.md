@@ -67,6 +67,32 @@ Trained via [`src/backend/app/models/train_ember_clean.py`](src/backend/app/mode
 
 ---
 
+## 🎯 Novelty Feature: Calibrated Conformal 3-Way Triage
+
+Instead of forcing risky binary guesses on ambiguous executables, XMalGuard applies **Isotonic Probability Calibration + Class-Conditional (Mondrian) Split Conformal Prediction** ([`calibrate_conformal.py`](src/backend/app/models/calibrate_conformal.py)):
+
+* **`{BENIGN}` → `BENIGN` (Auto-Allow)**
+* **`{MALICIOUS}` → `MALICIOUS` (Auto-Quarantine)**
+* **`{BENIGN, MALICIOUS}` or `∅` (OOD) → `UNCERTAIN` (Escalate to Dynamic Sandbox)**
+
+![Calibrated Conformal 3-Way Triage Evaluation](docs/images/conformal_triage_evaluation.png)
+
+### Calibration Comparison (Unseen Validation & Official Temporal Test)
+* **Uncalibrated RF:** `conf_cal` Brier `0.04321`, ECE `0.05095` | Test Brier `0.06091`, ECE `0.07372`
+* **Platt / Sigmoid:** `conf_cal` Brier `0.03784`, ECE `0.01173` | Test Brier `0.05248`, ECE `0.02048`
+* **Isotonic *(Active)*:** `conf_cal` Brier **`0.03751`**, ECE **`0.00987`** (**−80.6% ECE**) | Test Brier `0.05310`, ECE **`0.02242`** (**−69.6% ECE**)
+
+### Official EMBER 2018 Temporal Test Sweep (N = 20,000)
+
+| Operating Point | Auto Coverage | Escalated (Sandbox) | Auto Accuracy | Overall FPR | Overall FNR |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Baseline Binary RF (`τ = 0.50`) | 100.0% | 0.0% | 92.93% | 8.26% | 5.88% |
+| **Conformal `α = 0.02` *(Default)*** | **80.0%** | **20.0%** | **97.36%** | **3.28%** | **0.95%** |
+| Conformal `α = 0.01` | 70.5% | 29.5% | 98.50% | 1.60% | 0.51% |
+| Conformal `α = 0.005` | 53.4% | 46.6% | 99.45% | 0.52% | 0.07% |
+
+---
+
 ## 🚀 Setup & Execution Guide
 
 ### Prerequisites

@@ -223,14 +223,21 @@ def _safe_process_zip(zip_path: str, extract_dir: str, settings: Settings) -> tu
 
 def _apply_heuristic_override(prediction_result: dict, risk_assessment: dict, explanation_result: Optional[dict]) -> dict:
     """
-    Escalate verdict to MALICIOUS when composite risk is HIGH/CRITICAL and keep SHAP summary consistent.
+    Escalate verdict to MALICIOUS when composite risk is HIGH/CRITICAL,
+    and ensure SHAP summary always matches the final 3-way conformal triage verdict.
     """
+    raw_ml_prob = prediction_result.get("raw_malicious_probability", prediction_result.get("malicious_probability", 0.0))
+    cal_prob = prediction_result.get("calibrated_probability", prediction_result.get("malicious_probability", 0.0))
+    triage = str(prediction_result.get("triage_verdict", prediction_result.get("prediction", "unknown"))).upper()
+
     if risk_assessment.get("risk_level") in ("HIGH", "CRITICAL") and not prediction_result.get("is_malicious"):
-        raw_ml_prob = prediction_result.get("malicious_probability", 0.0)
-        logger.info(f"Heuristic override triggered: Risk level is {risk_assessment.get('risk_level')} (ML prob={raw_ml_prob:.2f})")
-        override_prob = min(0.99, max(raw_ml_prob, risk_assessment.get("total_score", 0.0) / 100.0))
+        logger.info(f"Heuristic override triggered: Risk level is {risk_assessment.get('risk_level')} (cal prob={cal_prob:.2f})")
+        override_prob = min(0.99, max(cal_prob, risk_assessment.get("total_score", 0.0) / 100.0))
         prediction_result["is_malicious"] = True
+        prediction_result["is_uncertain"] = False
         prediction_result["prediction"] = "malicious"
+        prediction_result["triage_verdict"] = "MALICIOUS"
+        prediction_result["triage_action"] = "Auto-Quarantine"
         prediction_result["malicious_probability"] = override_prob
         prediction_result["benign_probability"] = 1.0 - override_prob
         prediction_result["confidence"] = override_prob
@@ -243,11 +250,19 @@ def _apply_heuristic_override(prediction_result: dict, risk_assessment: dict, ex
 
         if explanation_result and isinstance(explanation_result.get("formatted"), dict):
             explanation_result["formatted"]["summary"] = (
-                f"The ML model alone estimated {raw_ml_prob * 100:.1f}% malicious probability, "
-                f"but the composite heuristic risk engine escalated this file to MALICIOUS "
-                f"({risk_assessment.get('risk_level')} risk, score {risk_assessment.get('total_score', 0.0):.1f}/100). "
-                f"Feature attributions below reflect the underlying ML model:"
+                f"Calibrated ML estimated {cal_prob * 100:.1f}% malicious probability (raw RF: {raw_ml_prob * 100:.1f}%), "
+                f"which conformal prediction alone labeled {triage}. Because composite heuristic risk is "
+                f"{risk_assessment.get('risk_level')} ({risk_assessment.get('total_score', 0.0):.1f}/100), "
+                f"the final verdict was escalated to MALICIOUS. Feature attributions below reflect the underlying ML model:"
             )
+    elif prediction_result.get("is_uncertain") and explanation_result and isinstance(explanation_result.get("formatted"), dict):
+        pred_set = prediction_result.get("prediction_set") or []
+        set_str = "{" + ", ".join(s.upper() for s in pred_set) + "}" if pred_set else "∅ (OOD)"
+        explanation_result["formatted"]["summary"] = (
+            f"Conformal triage labeled this file UNCERTAIN — ESCALATE TO DYNAMIC SANDBOX "
+            f"(prediction set {set_str}, calibrated malicious probability {cal_prob * 100:.1f}%, raw RF {raw_ml_prob * 100:.1f}%). "
+            f"The ML model cannot guarantee low error on this sample alone; inspect the SHAP features below:"
+        )
     return prediction_result
 
 
@@ -403,6 +418,16 @@ async def analyze_file(
                 "ml_features": ml_features,
                 "display_info": display_info,
                 "risk_assessment": risk_assessment,
+                "triage": {
+                    "triage_verdict": prediction_result.get("triage_verdict"),
+                    "triage_action": prediction_result.get("triage_action"),
+                    "is_uncertain": prediction_result.get("is_uncertain", False),
+                    "prediction_set": prediction_result.get("prediction_set", []),
+                    "raw_malicious_probability": prediction_result.get("raw_malicious_probability"),
+                    "calibrated_probability": prediction_result.get("calibrated_probability"),
+                    "heuristic_override": prediction_result.get("heuristic_override", False),
+                    "conformal": prediction_result.get("conformal"),
+                },
             }),
             shap_json=json.dumps(explanation_result) if explanation_result else None,
             threat_intel_json=json.dumps(threat_intel_result) if threat_intel_result else None,
@@ -608,6 +633,9 @@ async def analyze_batch(
 
                 pred = _apply_heuristic_override(pred, risk, explanation_result)
                 is_mal = bool(pred.get('is_malicious', False))
+                is_unc = bool(pred.get('is_uncertain', False))
+                verdict_lower = "uncertain" if is_unc else ("malicious" if is_mal else "benign")
+                verdict_upper = verdict_lower.upper()
 
                 # Save to Database
                 analysis_id = str(uuid.uuid4())
@@ -618,7 +646,7 @@ async def analyze_batch(
                     sha256=hashes.get("sha256", ""),
                     file_size=item.get("file_size", 0),
                     timestamp=timestamp,
-                    prediction="malicious" if is_mal else "benign",
+                    prediction=verdict_lower,
                     confidence=float(pred.get('confidence', 0)),
                     risk_score=risk.get('total_score', 0.0),
                     risk_level=risk.get('risk_level', 'UNKNOWN'),
@@ -626,6 +654,16 @@ async def analyze_batch(
                         "ml_features": ml_features,
                         "display_info": display_info,
                         "risk_assessment": risk,
+                        "triage": {
+                            "triage_verdict": pred.get("triage_verdict", verdict_upper),
+                            "triage_action": pred.get("triage_action"),
+                            "is_uncertain": is_unc,
+                            "prediction_set": pred.get("prediction_set", []),
+                            "raw_malicious_probability": pred.get("raw_malicious_probability"),
+                            "calibrated_probability": pred.get("calibrated_probability"),
+                            "heuristic_override": pred.get("heuristic_override", False),
+                            "conformal": pred.get("conformal"),
+                        },
                     }),
                     shap_json=json.dumps(explanation_result) if explanation_result else None,
                     threat_intel_json=json.dumps(threat_intel_result) if threat_intel_result else None,
@@ -644,7 +682,11 @@ async def analyze_batch(
                 results.append({
                     "analysis_id": analysis_id,
                     "filename": filename,
-                    "prediction": "MALICIOUS" if is_mal else "BENIGN",
+                    "prediction": verdict_upper,
+                    "triage_verdict": verdict_upper,
+                    "triage_action": pred.get("triage_action"),
+                    "is_uncertain": is_unc,
+                    "prediction_set": pred.get("prediction_set", []),
                     "confidence": float(pred.get('confidence', 0)),
                     "risk_level": risk.get('risk_level', 'UNKNOWN'),
                     "top_malicious": top_malicious,

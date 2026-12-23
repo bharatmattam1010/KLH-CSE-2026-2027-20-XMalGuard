@@ -86,6 +86,7 @@ class ReportGenerator:
             }
             .badge-malicious { background-color: #dc3545; }
             .badge-benign { background-color: #28a745; }
+            .badge-uncertain { background-color: #d97706; }
             .shap-bar-container {
                 width: 100%;
                 background-color: #f0f0f0;
@@ -163,12 +164,32 @@ class ReportGenerator:
         risk_level = str(risk_data.get("risk_level", risk_data.get("level", analysis_data.get("risk_level", "UNKNOWN"))) or "UNKNOWN")
         risk_color = self.risk_colors.get(risk_level.upper(), "#6c757d")
 
-        # Prediction
-        pred_label = str(prediction.get("prediction", "UNKNOWN")).upper()
-        pred_badge_class = "badge-malicious" if pred_label == "MALICIOUS" else "badge-benign"
+        # Prediction (3-way conformal triage)
+        pred_label = str(prediction.get("triage_verdict") or prediction.get("prediction", "UNKNOWN")).upper()
+        if pred_label == "UNCERTAIN" or prediction.get("is_uncertain"):
+            pred_label = "UNCERTAIN"
+            pred_badge_class = "badge-uncertain"
+        elif pred_label == "MALICIOUS":
+            pred_badge_class = "badge-malicious"
+        else:
+            pred_badge_class = "badge-benign"
         pred_conf = float(prediction.get("confidence", 0.0) or 0.0) * 100
         mal_prob = float(prediction.get("malicious_probability", 0.0) or 0.0) * 100
         ben_prob = float(prediction.get("benign_probability", 0.0) or 0.0) * 100
+        triage_action = html.escape(str(prediction.get("triage_action") or ("Escalate to Dynamic Sandbox" if pred_label == "UNCERTAIN" else ("Auto-Quarantine" if pred_label == "MALICIOUS" else "Auto-Allow"))))
+        conformal = prediction.get("conformal") if isinstance(prediction.get("conformal"), dict) else None
+        pred_set = prediction.get("prediction_set") or (conformal.get("prediction_set") if conformal else [])
+        set_str = html.escape("{ " + ", ".join(str(s).upper() for s in pred_set) + " }") if pred_set else html.escape("N/A")
+        raw_prob_val = prediction.get("raw_malicious_probability")
+        raw_prob_line = f" (Raw RF: {float(raw_prob_val) * 100:.2f}%)" if raw_prob_val is not None else ""
+        conformal_html = ""
+        if conformal:
+            conformal_html = f"""
+            <p><strong>Triage Action:</strong> {triage_action}</p>
+            <p><strong>Conformal Prediction Set C(x):</strong> {set_str}
+               &nbsp;|&nbsp; <strong>Calibration:</strong> {html.escape(str(conformal.get('calibration_method', 'N/A')))}
+               &nbsp;|&nbsp; <strong>α<sub>b</sub>/α<sub>m</sub>:</strong> {float(conformal.get('alpha_benign', 0))*100:.1f}% / {float(conformal.get('alpha_malicious', 0))*100:.1f}%</p>
+            """
 
         # Resolve file metadata across both flat (/api/analyze) and nested (/api/analysis/{id}) shapes
         hashes = file_info.get("hashes") if isinstance(file_info.get("hashes"), dict) else {}
@@ -306,12 +327,13 @@ class ReportGenerator:
         </div>
 
         <div class="section">
-            <h2>Malware Prediction</h2>
+            <h2>Malware Prediction &amp; Conformal Triage</h2>
             <p>
                 <span class="badge {pred_badge_class}">{html.escape(pred_label)}</span>
-                <strong style="margin-left: 15px;">Confidence:</strong> {pred_conf:.2f}%
+                <strong style="margin-left: 15px;">Calibrated Confidence:</strong> {pred_conf:.2f}%
             </p>
-            <p>Malicious Probability: {mal_prob:.2f}% | Benign Probability: {ben_prob:.2f}%</p>
+            <p>Malicious Probability: {mal_prob:.2f}%{raw_prob_line} | Benign Probability: {ben_prob:.2f}%</p>
+            {conformal_html}
         </div>
 
         <div class="section">

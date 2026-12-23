@@ -304,5 +304,307 @@
       "feature": "section_mean_raw_size",
       "importance": 0.03216
     }
-  ]
+  ],
+  "conformal_evaluation": {
+    "enabled": true,
+    "timestamp": "2026-12-23T04:08:40.636254+00:00",
+    "method": "Class-Conditional (Mondrian) Split Conformal Prediction",
+    "calibration_method": "isotonic",
+    "calibration_split_sizes": {
+      "probability_calibration": 6000,
+      "conformal_calibration": 6000,
+      "conformal_benign_n": 3000,
+      "conformal_malicious_n": 3000,
+      "official_temporal_test": 20000
+    },
+    "alpha_benign": 0.02,
+    "alpha_malicious": 0.02,
+    "q_benign": 0.671233,
+    "q_malicious": 0.882653,
+    "calibration_comparison": {
+      "uncalibrated": {
+        "conf_cal_brier": 0.04321,
+        "conf_cal_ece": 0.050949,
+        "test_brier": 0.060907,
+        "test_ece": 0.073722
+      },
+      "sigmoid": {
+        "conf_cal_brier": 0.037844,
+        "conf_cal_ece": 0.011734,
+        "test_brier": 0.052485,
+        "test_ece": 0.020483
+      },
+      "isotonic": {
+        "conf_cal_brier": 0.037515,
+        "conf_cal_ece": 0.009874,
+        "test_brier": 0.053105,
+        "test_ece": 0.022418
+      }
+    },
+    "baseline_binary_test": {
+      "threshold": 0.5,
+      "accuracy": 0.9293,
+      "fpr": 0.0826,
+      "fnr": 0.0588,
+      "coverage": 1.0
+    },
+    "default_calibration_eval": {
+      "alpha_benign": 0.02,
+      "alpha_malicious": 0.02,
+      "q_benign": 0.671233,
+      "q_malicious": 0.882653,
+      "malicious_threshold_high": 0.671233,
+      "benign_threshold_low": 0.117347,
+      "decisive_count": 5222,
+      "uncertain_count": 778,
+      "ambiguous_both_count": 778,
+      "empty_ood_count": 0,
+      "automation_coverage": 0.87033,
+      "abstention_rate": 0.12967,
+      "class_coverage_benign": 0.98433,
+      "class_coverage_malicious": 0.98533,
+      "automated_accuracy": 0.98257,
+      "automated_fpr_decisive": 0.01897,
+      "automated_fnr_decisive": 0.01603,
+      "automated_fpr_overall": 0.01567,
+      "automated_fnr_overall": 0.01467,
+      "auto_confusion_matrix": [
+        [
+          2431,
+          47
+        ],
+        [
+          44,
+          2700
+        ]
+      ],
+      "mean_set_size": 1.12967
+    },
+    "default_test_eval": {
+      "alpha_benign": 0.02,
+      "alpha_malicious": 0.02,
+      "q_benign": 0.671233,
+      "q_malicious": 0.882653,
+      "malicious_threshold_high": 0.671233,
+      "benign_threshold_low": 0.117347,
+      "decisive_count": 16008,
+      "uncertain_count": 3992,
+      "ambiguous_both_count": 3992,
+      "empty_ood_count": 0,
+      "automation_coverage": 0.8004,
+      "abstention_rate": 0.1996,
+      "class_coverage_benign": 0.9672,
+      "class_coverage_malicious": 0.9905,
+      "automated_accuracy": 0.97358,
+      "automated_fpr_decisive": 0.04446,
+      "automated_fnr_decisive": 0.01101,
+      "automated_fpr_overall": 0.0328,
+      "automated_fnr_overall": 0.0095,
+      "auto_confusion_matrix": [
+        [
+          7050,
+          328
+        ],
+        [
+          95,
+          8535
+        ]
+      ],
+      "mean_set_size": 1.1996
+    },
+    "alpha_sweep_test": [
+      {
+        "alpha_benign": 0.005,
+        "alpha_malicious": 0.005,
+        "q_benign": 0.951389,
+        "q_malicious": 0.99375,
+        "malicious_threshold_high": 0.951389,
+        "benign_threshold_low": 0.00625,
+        "decisive_count": 10684,
+        "uncertain_count": 9316,
+        "ambiguous_both_count": 9316,
+        "empty_ood_count": 0,
+        "automation_coverage": 0.5342,
+        "abstention_rate": 0.4658,
+        "class_coverage_benign": 0.9948,
+        "class_coverage_malicious": 0.9993,
+        "automated_accuracy": 0.99448,
+        "automated_fpr_decisive": 0.0145,
+        "automated_fnr_decisive": 0.00099,
+        "automated_fpr_overall": 0.0052,
+        "automated_fnr_overall": 0.0007,
+        "auto_confusion_matrix": [
+          [
+            3533,
+            52
+          ],
+          [
+            7,
+            7092
+          ]
+        ],
+        "mean_set_size": 1.4658
+      },
+      {
+        "alpha_benign": 0.01,
+        "alpha_malicious": 0.01,
+        "q_benign": 0.852273,
+        "q_malicious": 0.954887,
+        "malicious_threshold_high": 0.852273,
+        "benign_threshold_low": 0.045113,
+        "decisive_count": 14107,
+        "uncertain_count": 5893,
+        "ambiguous_both_count": 5893,
+        "empty_ood_count": 0,
+        "automation_coverage": 0.70535,
+        "abstention_rate": 0.29465,
+        "class_coverage_benign": 0.984,
+        "class_coverage_malicious": 0.9949,
+        "automated_accuracy": 0.98504,
+        "automated_fpr_decisive": 0.02643,
+        "automated_fnr_decisive": 0.00633,
+        "automated_fpr_overall": 0.016,
+        "automated_fnr_overall": 0.0051,
+        "auto_confusion_matrix": [
+          [
+            5894,
+            160
+          ],
+          [
+            51,
+            8002
+          ]
+        ],
+        "mean_set_size": 1.29465
+      },
+      {
+        "alpha_benign": 0.02,
+        "alpha_malicious": 0.02,
+        "q_benign": 0.671233,
+        "q_malicious": 0.882653,
+        "malicious_threshold_high": 0.671233,
+        "benign_threshold_low": 0.117347,
+        "decisive_count": 16008,
+        "uncertain_count": 3992,
+        "ambiguous_both_count": 3992,
+        "empty_ood_count": 0,
+        "automation_coverage": 0.8004,
+        "abstention_rate": 0.1996,
+        "class_coverage_benign": 0.9672,
+        "class_coverage_malicious": 0.9905,
+        "automated_accuracy": 0.97358,
+        "automated_fpr_decisive": 0.04446,
+        "automated_fnr_decisive": 0.01101,
+        "automated_fpr_overall": 0.0328,
+        "automated_fnr_overall": 0.0095,
+        "auto_confusion_matrix": [
+          [
+            7050,
+            328
+          ],
+          [
+            95,
+            8535
+          ]
+        ],
+        "mean_set_size": 1.1996
+      },
+      {
+        "alpha_benign": 0.03,
+        "alpha_malicious": 0.03,
+        "q_benign": 0.596154,
+        "q_malicious": 0.790698,
+        "malicious_threshold_high": 0.596154,
+        "benign_threshold_low": 0.209302,
+        "decisive_count": 18471,
+        "uncertain_count": 1529,
+        "ambiguous_both_count": 1529,
+        "empty_ood_count": 0,
+        "automation_coverage": 0.92355,
+        "abstention_rate": 0.07645,
+        "class_coverage_benign": 0.946,
+        "class_coverage_malicious": 0.9715,
+        "automated_accuracy": 0.95534,
+        "automated_fpr_decisive": 0.06019,
+        "automated_fnr_decisive": 0.03,
+        "automated_fpr_overall": 0.054,
+        "automated_fnr_overall": 0.0285,
+        "auto_confusion_matrix": [
+          [
+            8431,
+            540
+          ],
+          [
+            285,
+            9215
+          ]
+        ],
+        "mean_set_size": 1.07645
+      },
+      {
+        "alpha_benign": 0.05,
+        "alpha_malicious": 0.05,
+        "q_benign": 0.4375,
+        "q_malicious": 0.5625,
+        "malicious_threshold_high": 0.4375,
+        "benign_threshold_low": 0.4375,
+        "decisive_count": 19405,
+        "uncertain_count": 595,
+        "ambiguous_both_count": 595,
+        "empty_ood_count": 0,
+        "automation_coverage": 0.97025,
+        "abstention_rate": 0.02975,
+        "class_coverage_benign": 0.917,
+        "class_coverage_malicious": 0.9606,
+        "automated_accuracy": 0.93692,
+        "automated_fpr_decisive": 0.08652,
+        "automated_fnr_decisive": 0.04015,
+        "automated_fpr_overall": 0.083,
+        "automated_fnr_overall": 0.0394,
+        "auto_confusion_matrix": [
+          [
+            8763,
+            830
+          ],
+          [
+            394,
+            9418
+          ]
+        ],
+        "mean_set_size": 1.02975
+      },
+      {
+        "alpha_benign": 0.1,
+        "alpha_malicious": 0.1,
+        "q_benign": 0.206522,
+        "q_malicious": 0.328767,
+        "malicious_threshold_high": 0.206522,
+        "benign_threshold_low": 0.671233,
+        "decisive_count": 18068,
+        "uncertain_count": 1932,
+        "ambiguous_both_count": 0,
+        "empty_ood_count": 1932,
+        "automation_coverage": 0.9034,
+        "abstention_rate": 0.0966,
+        "class_coverage_benign": 0.841,
+        "class_coverage_malicious": 0.8959,
+        "automated_accuracy": 0.96131,
+        "automated_fpr_decisive": 0.04703,
+        "automated_fnr_decisive": 0.03073,
+        "automated_fpr_overall": 0.0415,
+        "automated_fnr_overall": 0.0284,
+        "auto_confusion_matrix": [
+          [
+            8410,
+            415
+          ],
+          [
+            284,
+            8959
+          ]
+        ],
+        "mean_set_size": 0.9034
+      }
+    ]
+  }
 }

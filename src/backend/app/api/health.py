@@ -83,6 +83,26 @@ def model_info():
         except Exception as e:
             logger.warning(f"Could not inspect active model: {e}")
 
+        conf_path = os.path.join(os.path.dirname(active_model_path), "conformal_config.json")
+        if os.path.exists(conf_path):
+            try:
+                with open(conf_path, 'r', encoding='utf-8') as f:
+                    cc = json.load(f)
+                info["conformal_enabled"] = bool(cc.get("enabled", True))
+                info["conformal_summary"] = {
+                    "method": cc.get("method"),
+                    "calibration_method": cc.get("calibration_method"),
+                    "alpha_benign": cc.get("alpha_benign"),
+                    "alpha_malicious": cc.get("alpha_malicious"),
+                    "default_test_eval": cc.get("default_test_eval"),
+                    "baseline_binary_test": cc.get("baseline_binary_test"),
+                }
+            except Exception as e:
+                logger.warning(f"Could not inspect conformal config: {e}")
+                info["conformal_enabled"] = False
+        else:
+            info["conformal_enabled"] = False
+
     if metadata_path:
         try:
             with open(metadata_path, 'r', encoding='utf-8') as f:

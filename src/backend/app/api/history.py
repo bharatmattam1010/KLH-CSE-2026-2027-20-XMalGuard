@@ -37,8 +37,11 @@ def get_history(
     result = []
     for record in records:
         pred_str = (record.prediction or "unknown").lower()
+        is_unc = (pred_str == "uncertain")
         is_mal = (pred_str == "malicious")
         conf = float(record.confidence or 0.0)
+        triage_verdict = "UNCERTAIN" if is_unc else ("MALICIOUS" if is_mal else "BENIGN")
+        triage_action = "Escalate to Dynamic Sandbox" if is_unc else ("Auto-Quarantine" if is_mal else "Auto-Allow")
 
         result.append({
             "id": record.id,
@@ -51,8 +54,11 @@ def get_history(
                 "hashes": {"sha256": record.sha256}
             },
             "prediction": {
-                "prediction": "malicious" if is_mal else "benign",
+                "prediction": pred_str if pred_str in ("malicious", "benign", "uncertain") else "benign",
+                "triage_verdict": triage_verdict,
+                "triage_action": triage_action,
                 "is_malicious": is_mal,
+                "is_uncertain": is_unc,
                 "confidence": conf
             },
             "confidence": conf,
@@ -85,13 +91,30 @@ def get_analysis(analysis_id: str, db: Session = Depends(get_db)):
     ml_features = features.get("ml_features", features) if isinstance(features, dict) else {}
     display_info = features.get("display_info", {}) if isinstance(features, dict) else {}
     stored_risk = features.get("risk_assessment") if isinstance(features, dict) else None
+    stored_triage = features.get("triage") if isinstance(features, dict) else None
     hashes = display_info.get("hashes", {}) if isinstance(display_info, dict) else {}
 
     pred_str = (record.prediction or "unknown").lower()
+    is_unc = (pred_str == "uncertain")
     is_mal = (pred_str == "malicious")
     conf = float(record.confidence or 0.0)
-    mal_prob = conf if is_mal else max(0.0, 1.0 - conf)
-    ben_prob = max(0.0, 1.0 - conf) if is_mal else conf
+    if isinstance(stored_triage, dict) and stored_triage.get("calibrated_probability") is not None:
+        mal_prob = float(stored_triage["calibrated_probability"])
+        ben_prob = 1.0 - mal_prob
+    else:
+        mal_prob = conf if is_mal else max(0.0, 1.0 - conf)
+        ben_prob = max(0.0, 1.0 - conf) if is_mal else conf
+
+    triage_verdict = (
+        stored_triage.get("triage_verdict")
+        if isinstance(stored_triage, dict) and stored_triage.get("triage_verdict")
+        else ("UNCERTAIN" if is_unc else ("MALICIOUS" if is_mal else "BENIGN"))
+    )
+    triage_action = (
+        stored_triage.get("triage_action")
+        if isinstance(stored_triage, dict) and stored_triage.get("triage_action")
+        else ("Escalate to Dynamic Sandbox" if is_unc else ("Auto-Quarantine" if is_mal else "Auto-Allow"))
+    )
 
     default_risk = {
         "score": float(record.risk_score or 0.0),
@@ -144,11 +167,19 @@ def get_analysis(analysis_id: str, db: Session = Depends(get_db)):
             },
         },
         "prediction": {
-            "prediction": "malicious" if is_mal else "benign",
+            "prediction": pred_str if pred_str in ("malicious", "benign", "uncertain") else "benign",
+            "triage_verdict": triage_verdict,
+            "triage_action": triage_action,
             "is_malicious": is_mal,
+            "is_uncertain": is_unc,
+            "prediction_set": stored_triage.get("prediction_set", []) if isinstance(stored_triage, dict) else [],
             "confidence": conf,
             "malicious_probability": mal_prob,
             "benign_probability": ben_prob,
+            "raw_malicious_probability": stored_triage.get("raw_malicious_probability") if isinstance(stored_triage, dict) else None,
+            "calibrated_probability": stored_triage.get("calibrated_probability") if isinstance(stored_triage, dict) else None,
+            "heuristic_override": stored_triage.get("heuristic_override", False) if isinstance(stored_triage, dict) else False,
+            "conformal": stored_triage.get("conformal") if isinstance(stored_triage, dict) else None,
             "probabilities": {
                 "malicious": mal_prob,
                 "benign": ben_prob
