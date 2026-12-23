@@ -109,9 +109,16 @@ tr:nth-child(even) {
   background-color: #fdfdfd;
 }
 
+.app-container {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
 .flex { display: flex; }
 .flex-col { flex-direction: column; }
 .items-center { align-items: center; }
+.items-end { align-items: flex-end; }
 .justify-between { justify-content: space-between; }
 .gap-6 { gap: 24px; }
 .gap-4 { gap: 16px; }
